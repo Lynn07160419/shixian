@@ -1,6 +1,7 @@
 /** hash 路由。静态托管没有 history fallback，所以全站必须走 hash。 */
 
 import { nextGeneration, closeSheets, focusItem } from './ui.js';
+import { closeChoiceMenu } from './components/choice-menu.js';
 import * as repo from './repo.js';
 import { sharedMode } from './sync.js';
 
@@ -140,6 +141,7 @@ async function handle({ locate = false } = {}) {
   const saved = returning ? viewMemo.get(raw) : null;
   const sameThread = current?.name === 'thread' && matched.name === 'thread' && current.params[0] === params[0];
   current?.mod?.destroy?.({ next: matched.name, params });
+  closeChoiceMenu();
   closeSheets();
   current = null;
 

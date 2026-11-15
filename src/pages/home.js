@@ -5,6 +5,7 @@ import { toast, sheet, focusItem } from '../ui.js';
 import { dueLabel, dueTone, greeting, relative } from '../format.js';
 import * as repo from '../repo.js';
 import { composerCard } from '../components/composer.js';
+import { choiceMenu } from '../components/choice-menu.js';
 import { bulkNewThreads } from '../components/bulk-new.js';
 import { mergeThreadsDialog } from '../components/merge-threads.js';
 import { confirmThreadsDeletion } from '../components/thread-delete.js';
@@ -28,13 +29,6 @@ const EMPTY_FILTER_TEXT = {
   done: '还没有已完结的事',
 };
 
-let closeFilterMenu = null;
-
-export function destroy() {
-  closeFilterMenu?.();
-  closeFilterMenu = null;
-}
-
 export async function render({ query = new URLSearchParams() } = {}) {
   const page = el('div', { class: 'overview-page home-page' });
   const body = el('div');
@@ -46,8 +40,8 @@ export async function render({ query = new URLSearchParams() } = {}) {
   const picks = new Set();
   let visible = [];
   const rows = new Map();
-  const filters = createHomeFilter(filter, setFilter);
-  closeFilterMenu = filters.close;
+  const filters = choiceMenu({ label: '显示哪些事项', choices: Object.entries(FILTER_LABELS), value: filter, onSelect: setFilter });
+  filters.button.classList.add('home-filter');
   const toggleSelect = el('button', {
     class: 'btn btn--sm home-multi', text: '多选', 'aria-expanded': 'false', onClick: () => {
       selecting = !selecting;
@@ -216,83 +210,6 @@ export async function render({ query = new URLSearchParams() } = {}) {
   }
   paint();
   return page;
-}
-
-function createHomeFilter(initialValue, onSelect) {
-  const label = el('span');
-  const trigger = el('button', {
-    class: 'home-filter', type: 'button',
-    'aria-haspopup': 'menu', 'aria-controls': 'home-filter-menu', 'aria-expanded': 'false',
-    onClick: () => menu.hidden ? open() : close(true),
-  }, [label, el('span', { class: 'home-filter__icon', html: icon.down, 'aria-hidden': 'true' })]);
-  const options = Object.entries(FILTER_LABELS).map(([value, text]) => el('button', {
-    type: 'button', class: 'home-filter-option', role: 'menuitemradio', tabIndex: -1, dataset: { status: value },
-    onClick: (event) => {
-      close(true);
-      if (event.currentTarget.getAttribute('aria-checked') !== 'true') onSelect(value);
-    },
-  }, [text, el('span', { class: 'home-filter__icon', html: icon.check, 'aria-hidden': 'true' })]));
-  const menu = el('div', {
-    id: 'home-filter-menu', class: 'home-filter-menu', role: 'menu', hidden: true, 'aria-label': '显示哪些事项',
-  }, options);
-  const node = el('div', { class: 'home-filter-control', onKeydown: handleKey }, [trigger, menu]);
-
-  function setValue(value) {
-    label.textContent = FILTER_LABELS[value];
-    trigger.setAttribute('aria-label', `显示：${label.textContent}`);
-    for (const option of options) option.setAttribute('aria-checked', String(option.dataset.status === value));
-  }
-
-  function open() {
-    menu.hidden = false;
-    trigger.setAttribute('aria-expanded', 'true');
-    document.addEventListener('pointerdown', dismissOutside, true);
-    menu.querySelector('[aria-checked="true"]').focus({ preventScroll: true });
-  }
-
-  function close(restoreFocus = false) {
-    if (menu.hidden) return;
-    menu.hidden = true;
-    trigger.setAttribute('aria-expanded', 'false');
-    document.removeEventListener('pointerdown', dismissOutside, true);
-    if (restoreFocus) trigger.focus({ preventScroll: true });
-  }
-
-  function dismissOutside(event) {
-    if (!node.contains(event.target)) close();
-  }
-
-  function handleKey(event) {
-    if (menu.hidden) {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        event.preventDefault();
-        open();
-      }
-      return;
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      close(true);
-      return;
-    }
-    if (event.key === 'Tab') {
-      close(true);
-      return;
-    }
-    const index = options.indexOf(document.activeElement);
-    let next;
-    if (event.key === 'ArrowDown') next = (index + 1) % options.length;
-    if (event.key === 'ArrowUp') next = index < 1 ? options.length - 1 : index - 1;
-    if (event.key === 'Home') next = 0;
-    if (event.key === 'End') next = options.length - 1;
-    if (next === undefined) return;
-    event.preventDefault();
-    options[next].focus();
-  }
-
-  setValue(initialValue);
-  return { node, button: trigger, setValue, close };
 }
 
 function project(thread, { filter, fresh, reminder, onPick }) {

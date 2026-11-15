@@ -35,10 +35,15 @@ const thread = (title = '测试事线') => repo.createThread({ title });
 const mount = (node) => document.getElementById('app').replaceChildren(node);
 const type = (input, value) => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); };
 const button = (root, text) => [...root.querySelectorAll('button')].find((node) => node.textContent === text);
-function chooseHomeFilter(status) {
-  document.querySelector('.home-filter').click();
-  document.querySelector(`.home-filter-option[data-status="${status}"]`).click();
+const menuFor = (trigger) => document.getElementById(trigger.getAttribute('aria-controls'));
+function chooseMenuOption(trigger, value) {
+  trigger.click();
+  const menu = menuFor(trigger);
+  assert(!menu.hidden);
+  menu.querySelector(`[role="menuitemradio"][value="${value}"]`).click();
+  assert(menu.hidden);
 }
+const chooseHomeFilter = (status) => chooseMenuOption(document.querySelector('.home-filter'), status);
 const emptyBefore = () => JSON.stringify(repo.dump());
 const recordCount = () => repo.dump().entries.length;
 
@@ -477,7 +482,7 @@ async function run() {
     await repo.createThread({ title: '等待材料', parent_id: p.id, status: 'waiting' });
     mount(await home()); equal(repo.getThread(p.id).status, 'active');
     const trigger = document.querySelector('button.home-filter');
-    const menu = document.querySelector('.home-filter-menu');
+    const menu = menuFor(trigger);
     const press = (key) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
     assert(menu.hidden);
     trigger.focus();
@@ -499,7 +504,7 @@ async function run() {
     assert(menu.hidden);
     assert(document.activeElement === trigger);
     equal(trigger.textContent, '等回复');
-    equal(menu.querySelector('[aria-checked="true"]').dataset.status, 'waiting');
+    equal(menu.querySelector('[aria-checked="true"]').value, 'waiting');
     equal(document.querySelector('.overview-hero__sub').textContent, '1 件有工作在等回复');
     equal(document.querySelectorAll('.project').length, 1);
     equal(document.querySelectorAll('.work-lane').length, 0);
@@ -539,30 +544,35 @@ async function run() {
     await repo.recordEntry({ content: '乙的记录', threadIds: [b.id] });
     mount(await detail({ params: [String(p.id), 'records'] }));
     equal(document.querySelectorAll('.tl-item').length, 2);
-    const select = document.querySelector('.record-filter'); select.value = String(a.id); select.dispatchEvent(new Event('change'));
+    const filter = document.querySelector('button.record-filter');
+    chooseMenuOption(filter, a.id);
+    equal(filter.textContent, a.title);
+    assert(document.activeElement === filter);
     equal(document.querySelectorAll('.tl-item').length, 1);
     assert(document.querySelector('.tl-item').textContent.includes('共用记录'));
-    select.value = String(b.id); select.dispatchEvent(new Event('change'));
+    chooseMenuOption(filter, b.id);
     assert(document.querySelector('.tl-item').textContent.includes('乙的记录'));
   });
   await test('进展记录内直接写，分支草稿独立且保存后在列表可见', async () => {
     const p = await thread('项目'); const c = await repo.createThread({ title: '分支', parent_id: p.id });
     mount(await detail({ params: [String(p.id), 'records'], query: new URLSearchParams({ filter: p.id }) }));
     const input = () => document.querySelector('.compose--detail textarea');
-    const target = () => document.querySelector('.compose-scope select');
+    const target = () => document.querySelector('.compose-scope .choice-menu__button');
     equal([...document.querySelectorAll('.detail-tabs button')].map((node) => node.textContent), ['总览', '进展记录', '待办记录']);
     assert(!button(document, '记进展') && !document.querySelector('.sheet'));
     type(input(), '主线草稿');
-    const select = target(); select.value = String(c.id); select.dispatchEvent(new Event('change'));
+    chooseMenuOption(target(), c.id);
+    assert(document.activeElement === target());
+    equal(menuFor(target()).querySelector(`[value="${p.id}"]`).textContent, '主事项 · 有草稿');
     type(input(), '分支进展');
-    select.value = String(p.id); select.dispatchEvent(new Event('change'));
+    chooseMenuOption(target(), p.id);
     equal(input().value, '主线草稿');
-    select.value = String(c.id); select.dispatchEvent(new Event('change'));
+    chooseMenuOption(target(), c.id);
     equal(input().value, '分支进展');
     destroyDetail(); mount(await detail({ params: [String(p.id), 'todos'] }));
     equal(input().value, '');
     destroyDetail(); mount(await detail({ params: [String(p.id), 'records'], query: new URLSearchParams({ filter: p.id }) }));
-    equal(target().value, String(c.id));
+    equal(target().textContent, c.title);
     equal(input().value, '分支进展');
     const file = new File(['附件内容'], '场地.txt', { type: 'text/plain' });
     const transfer = new DataTransfer(); transfer.items.add(file);
@@ -574,7 +584,7 @@ async function run() {
     await waitFor(() => document.querySelector('.tl-item')?.textContent.includes('分支进展'));
     equal(document.activeElement, input());
     equal(input().value, '');
-    equal(document.querySelector('.record-filter').value, String(c.id));
+    equal(document.querySelector('.record-filter').textContent, c.title);
     equal(repo.entriesOfThread(c.id).map((e) => e.content), ['分支进展']);
     equal(await repo.entriesOfThread(c.id)[0].attachments[0].blob.text(), '附件内容');
     equal(repo.entriesOfThread(p.id).length, 0);
@@ -584,8 +594,8 @@ async function run() {
     const previous = await repo.addTodo(p.id, '已完成的事项'); await repo.updateTodo(previous.id, { done: true });
     mount(await detail({ params: [String(p.id), 'todos'] }));
     equal(document.querySelector('.work-completed summary').textContent, '已完成');
-    const target = document.querySelector('.compose-scope select');
-    target.value = String(t.id); target.dispatchEvent(new Event('change'));
+    const target = document.querySelector('.compose-scope .choice-menu__button');
+    chooseMenuOption(target, t.id);
     const input = document.querySelector('.compose--detail textarea'); type(input, '待保存的下一步');
     button(document, '截止日').click();
     type(document.querySelector('.sheet input[type="date"]'), '2026-12-20');

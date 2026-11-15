@@ -3,6 +3,7 @@
 import { el, icon, isComposing } from '../dom.js';
 import { toast, sheet } from '../ui.js';
 import { go, entryPath } from '../router.js';
+import { choiceMenu } from './choice-menu.js';
 import { pickThreads } from './thread-picker.js';
 import { pickOccurredAt } from './time-picker.js';
 import { prepareFile, readableSize, kindOf, isImage } from '../media.js';
@@ -297,7 +298,7 @@ function createComposer({ threadId = null, kind = 'progress', scope = null, onSa
     }
   }
   function lock(value) {
-    for (const control of root.querySelectorAll('button, textarea, input, select')) control.disabled = value;
+    for (const control of root.querySelectorAll('button, textarea, input')) control.disabled = value;
   }
   async function submit(type) {
     const recordingTodo = type === 'todo';
@@ -398,21 +399,18 @@ export function threadComposer(thread, { kind = 'progress', onSaved } = {}) {
   let target = drafts.some((item) => item.id === previous) ? previous : drafts.length === 1 ? drafts[0].id : thread.id;
   let mountedFor = null;
   const slot = el('div');
-  const select = el('select', { onChange: () => {
-    target = Number(select.value);
+  const menu = choiceMenu({ label: '录入到', onSelect: (value) => {
+    target = Number(value);
     saveDraftTarget(targetKey, target);
     labelDrafts();
     mount();
-    select.focus({ preventScroll: true });
   } });
-  const scope = el('label', { class: 'compose-scope' }, [el('span', { text: '录入到' }), select]);
+  const scope = el('div', { class: 'compose-scope' }, [el('span', { text: '录入到' }), menu.node]);
 
   function labelDrafts() {
-    select.replaceChildren(...choices.map((item, i) => el('option', {
-      value: item.id,
-      text: `${i === 0 ? '主事项' : item.title}${item.id !== target && hasContent(item.id) ? ' · 有草稿' : ''}`,
-    })));
-    select.value = String(target);
+    menu.setChoices(choices.map((item, i) => [
+      item.id, `${i === 0 ? '主事项' : item.title}${item.id !== target && hasContent(item.id) ? ' · 有草稿' : ''}`,
+    ]), target);
     scope.hidden = choices.length < 2;
   }
   function mount() {

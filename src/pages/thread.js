@@ -6,6 +6,7 @@ import { toast, confirmDialog, sheet, nextGeneration, focusItem } from '../ui.js
 import { dueLabel, dueTone, relative, ymd, daysBetween } from '../format.js';
 import * as repo from '../repo.js';
 import { threadComposer } from '../components/composer.js';
+import { choiceMenu, closeChoiceMenu } from '../components/choice-menu.js';
 import { renderTimeline } from '../components/timeline.js';
 import { renderTodos, todoProgress } from '../components/todo-list.js';
 import { createBranch } from '../components/branch-list.js';
@@ -143,6 +144,7 @@ export async function render({ params, query = new URLSearchParams() }) {
     }
 
     // 重绘会重建时间线里的图片，旧地址跟着这一次换掉
+    closeChoiceMenu();
     const collect = nextGeneration();
 
     page.dataset.editing = String(editing);
@@ -293,17 +295,17 @@ export async function render({ params, query = new URLSearchParams() }) {
     const slot = el('div');
     if (recordFilter !== 'all' && (recordFilter !== String(id) && !branchTitles.has(Number(recordFilter)))) recordFilter = 'all';
     if (t.children.length) {
-      const select = el('select', { class: 'record-filter', value: recordFilter, 'aria-label': '筛选进展记录', onChange: (event) => {
-        recordFilter = event.target.value;
-        replaceRouteQuery({ filter: recordFilter === 'all' ? null : recordFilter, entry: null, attachment: null });
-        draw();
-      } }, [
-        el('option', { value: 'all', text: '全部分支与主线' }),
-        el('option', { value: String(id), text: '只看主线' }),
-        ...t.children.map((kid) => el('option', { value: String(kid.id), text: kid.title })),
-      ]);
-      select.value = recordFilter;
-      container.appendChild(el('div', { class: 'history-view__head' }, [select]));
+      const filter = choiceMenu({
+        label: '筛选进展记录', value: recordFilter,
+        choices: [['all', '全部分支与主线'], [id, '只看主线'], ...t.children.map((kid) => [kid.id, kid.title])],
+        onSelect: (value) => {
+          recordFilter = value;
+          replaceRouteQuery({ filter: recordFilter === 'all' ? null : recordFilter, entry: null, attachment: null });
+          draw();
+        },
+      });
+      filter.button.classList.add('record-filter');
+      container.appendChild(el('div', { class: 'history-view__head' }, [filter.node]));
     }
     function draw() {
       const entries = recordFilter === 'all' ? repo.entriesOfThread(id, { includeChildren: true }) : repo.entriesOfThread(Number(recordFilter));
