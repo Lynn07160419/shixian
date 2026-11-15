@@ -14,7 +14,7 @@ python3 dev-server.py 5178
 
 用 `dev-server.py` 而不是 `python3 -m http.server`，只因为它给每个响应加了 `no-store`：改完代码刷新就能看到，不会被浏览器缓存的 ES 模块挡住（这个坑很费时间）。
 
-同步版发布使用 `node tools/build-sync.mjs <新目录>`。生成的目录包含网页登录和静态文件，服务配置在 server/。
+同步版发布使用 `node tools/build-sync.mjs <新目录>`。生成的目录包含网页登录和静态文件，服务配置在 `server/`。线上发布、GitHub 推送和数据保留的约定见 [AGENTS.md](AGENTS.md)。
 
 ## 怎么用
 
