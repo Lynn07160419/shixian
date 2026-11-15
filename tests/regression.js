@@ -35,6 +35,10 @@ const thread = (title = '测试事线') => repo.createThread({ title });
 const mount = (node) => document.getElementById('app').replaceChildren(node);
 const type = (input, value) => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); };
 const button = (root, text) => [...root.querySelectorAll('button')].find((node) => node.textContent === text);
+function chooseHomeFilter(status) {
+  document.querySelector('.home-filter').click();
+  document.querySelector(`.home-filter-option[data-status="${status}"]`).click();
+}
 const emptyBefore = () => JSON.stringify(repo.dump());
 const recordCount = () => repo.dump().entries.length;
 
@@ -90,11 +94,10 @@ async function run() {
     pick(a.id);
     const merge = button(document, '合并事项');
     assert(merge.disabled);
-    const filter = document.querySelector('.home-filter');
-    filter.value = 'done'; filter.dispatchEvent(new Event('change'));
+    chooseHomeFilter('done');
     assert(document.querySelector('.home-batch-actions [role="status"]').textContent.includes('1 件未显示'));
     pick(b.id);
-    filter.value = 'all'; filter.dispatchEvent(new Event('change'));
+    chooseHomeFilter('all');
     pick(separate.id); assert(merge.disabled);
     pick(separate.id); assert(!merge.disabled);
     merge.click();
@@ -468,14 +471,35 @@ async function run() {
     equal(repo.todosOfThread(c.id).find((t) => t.id === todo.id).done, false);
     equal(document.activeElement.getAttribute('aria-label'), todo.title);
   });
-  await test('首页等待筛选保留主事项，不展开等待分支', async () => {
+  await test('首页用页内菜单筛选，等回复仍显示主事项', async () => {
     const p = await thread('混合状态项目');
     await repo.createThread({ title: '进行中的分支', parent_id: p.id });
     await repo.createThread({ title: '等待材料', parent_id: p.id, status: 'waiting' });
     mount(await home()); equal(repo.getThread(p.id).status, 'active');
-    const select = document.querySelector('.home-filter');
-    equal(select.querySelector('[value="waiting"]').textContent, '等回复');
-    select.value = 'waiting'; select.dispatchEvent(new Event('change'));
+    const trigger = document.querySelector('button.home-filter');
+    const menu = document.querySelector('.home-filter-menu');
+    const press = (key) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    assert(menu.hidden);
+    trigger.focus();
+    press('ArrowDown');
+    equal(trigger.getAttribute('aria-expanded'), 'true');
+    assert(document.activeElement === menu.querySelector('[aria-checked="true"]'));
+    equal(document.activeElement.textContent, '在办事项');
+    press('ArrowDown');
+    equal(document.activeElement.textContent, '推进中');
+    press('Escape');
+    assert(menu.hidden);
+    assert(document.activeElement === trigger);
+    equal(trigger.textContent, '在办事项');
+
+    trigger.click();
+    document.querySelector('.overview-hero h1').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    assert(menu.hidden);
+    chooseHomeFilter('waiting');
+    assert(menu.hidden);
+    assert(document.activeElement === trigger);
+    equal(trigger.textContent, '等回复');
+    equal(menu.querySelector('[aria-checked="true"]').dataset.status, 'waiting');
     equal(document.querySelector('.overview-hero__sub').textContent, '1 件有工作在等回复');
     equal(document.querySelectorAll('.project').length, 1);
     equal(document.querySelectorAll('.work-lane').length, 0);
@@ -859,8 +883,7 @@ async function run() {
     assert(!group().open);
     history.back(); await waitFor(() => !!document.querySelector('.home-page'));
     equal(document.activeElement.dataset.navKey, `project:${p.id}`);
-    const filter = document.querySelector('.home-filter');
-    filter.value = 'waiting'; filter.dispatchEvent(new Event('change'));
+    chooseHomeFilter('waiting');
     button(document, '活动事项').click();
     await waitFor(() => !!document.querySelector('.detail-page'));
     button(document, '编辑事项').click();
@@ -877,7 +900,7 @@ async function run() {
     equal(document.querySelector('.detail-page').dataset.editing, 'true');
     equal(document.activeElement.dataset.navKey, `branch:${c.id}`);
     button(document, '退出编辑').click();
-    history.back(); await waitFor(() => document.querySelector('.home-filter')?.value === 'waiting');
+    history.back(); await waitFor(() => document.querySelector('.home-filter')?.textContent === '等回复');
     equal(document.activeElement.dataset.navKey, `project:${p.id}`);
     document.querySelector('.topbar a[href="#/search"]').click();
     await waitFor(() => !!document.querySelector('input[type="search"]'));
@@ -909,7 +932,7 @@ async function run() {
     await waitFor(() => document.activeElement.matches('.inbox-classify'));
     equal(document.activeElement.closest('[data-entry-id]').dataset.entryId, String(inboxEntry.id));
     history.back(); await waitFor(() => document.querySelector('input[type="search"]')?.value === '待归类联络');
-    history.back(); await waitFor(() => document.querySelector('.home-filter')?.value === 'waiting');
+    history.back(); await waitFor(() => document.querySelector('.home-filter')?.textContent === '等回复');
     equal(document.activeElement.hash, '#/search');
   });
   closeSheets();

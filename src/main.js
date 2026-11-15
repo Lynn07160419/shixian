@@ -38,7 +38,7 @@ async function boot() {
   // 切回来时静默重新读一遍：另一个标签页改过数据也不至于看到旧内容
   const canRefresh = () => document.visibilityState === 'visible'
     && !document.querySelector('[data-dirty="true"], .sheet, [data-editing="true"], .project-list--selecting, .inbox-list--selecting')
-    && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
+    && !document.activeElement?.closest('input, textarea, select, .home-filter-control');
   let refreshing = false;
   let needsRefresh = false;
   const refreshExternal = async () => {

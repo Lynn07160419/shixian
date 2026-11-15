@@ -13,6 +13,13 @@ import { renderTodos } from '../components/todo-list.js';
 import { topbar, homeNav, bindStickyTopbar } from '../components/topbar.js';
 
 const hasStatus = (thread, status) => thread.status === status || thread.children.some((kid) => kid.status === status);
+const FILTER_LABELS = {
+  open: '在办事项',
+  active: '推进中',
+  waiting: '等回复',
+  done: '已完结',
+  all: '全部事项',
+};
 const EMPTY_FILTER_TEXT = {
   all: '还没有事项',
   open: '在办的事都告一段落了',
@@ -21,22 +28,26 @@ const EMPTY_FILTER_TEXT = {
   done: '还没有已完结的事',
 };
 
+let closeFilterMenu = null;
+
+export function destroy() {
+  closeFilterMenu?.();
+  closeFilterMenu = null;
+}
+
 export async function render({ query = new URLSearchParams() } = {}) {
   const page = el('div', { class: 'overview-page home-page' });
   const body = el('div');
   const quickTodos = el('section', { class: 'home-todos', 'aria-label': '首页待办' });
-  let filter = ['all', 'active', 'waiting', 'done'].includes(query.get('status')) ? query.get('status') : 'open';
+  const status = query.get('status');
+  let filter = Object.hasOwn(FILTER_LABELS, status) ? status : 'open';
   let freshId = null;
   let selecting = false;
   const picks = new Set();
   let visible = [];
   const rows = new Map();
-  const filters = el('select', {
-    class: 'home-filter', 'aria-label': '显示哪些事项',
-    onChange: () => setFilter(filters.value),
-  }, [
-    ['open', '在办事项'], ['active', '推进中'], ['waiting', '等回复'], ['done', '已完结'], ['all', '全部事项'],
-  ].map(([value, label]) => el('option', { value, text: label })));
+  const filters = createHomeFilter(filter, setFilter);
+  closeFilterMenu = filters.close;
   const toggleSelect = el('button', {
     class: 'btn btn--sm home-multi', text: '多选', 'aria-expanded': 'false', onClick: () => {
       selecting = !selecting;
@@ -52,7 +63,7 @@ export async function render({ query = new URLSearchParams() } = {}) {
   } });
   const tools = el('div', { class: 'home-batch-tools' }, [selectAll, toggleSelect]);
   const toolbar = el('div', { class: 'home-filters' }, [
-    el('label', { class: 'home-filter-label' }, [el('span', { text: '显示' }), filters]), tools,
+    el('div', { class: 'home-filter-label' }, [el('span', { text: '显示' }), filters.node]), tools,
   ]);
   const list = el('div', { class: 'project-list', 'aria-label': '事项总览' });
   const count = el('span', { class: 'small faint grow', role: 'status' });
@@ -87,7 +98,7 @@ export async function render({ query = new URLSearchParams() } = {}) {
     exitSelection();
     refreshTargets();
     paint();
-    focusItem(list.querySelector('button.project__title') || (toolbar.hidden ? create : filters), { scroll: 'nearest', mark: false });
+    focusItem(list.querySelector('button.project__title') || (toolbar.hidden ? create : filters.button), { scroll: 'nearest', mark: false });
   }
   function mergeSelected() {
     const threads = [...picks].map(repo.getThread);
@@ -157,9 +168,12 @@ export async function render({ query = new URLSearchParams() } = {}) {
     list.replaceChildren();
     rows.clear();
     batchBar.hidden = !selecting || !all.length;
-    if (!all.length) return;
+    if (!all.length) {
+      filters.close();
+      return;
+    }
 
-    filters.value = filter;
+    filters.setValue(filter);
     toggleSelect.hidden = !visible.length && !selecting;
     toggleSelect.textContent = selecting ? '退出多选' : '多选';
     toggleSelect.setAttribute('aria-expanded', String(selecting));
@@ -202,6 +216,83 @@ export async function render({ query = new URLSearchParams() } = {}) {
   }
   paint();
   return page;
+}
+
+function createHomeFilter(initialValue, onSelect) {
+  const label = el('span');
+  const trigger = el('button', {
+    class: 'home-filter', type: 'button',
+    'aria-haspopup': 'menu', 'aria-controls': 'home-filter-menu', 'aria-expanded': 'false',
+    onClick: () => menu.hidden ? open() : close(true),
+  }, [label, el('span', { class: 'home-filter__icon', html: icon.down, 'aria-hidden': 'true' })]);
+  const options = Object.entries(FILTER_LABELS).map(([value, text]) => el('button', {
+    type: 'button', class: 'home-filter-option', role: 'menuitemradio', tabIndex: -1, dataset: { status: value },
+    onClick: (event) => {
+      close(true);
+      if (event.currentTarget.getAttribute('aria-checked') !== 'true') onSelect(value);
+    },
+  }, [text, el('span', { class: 'home-filter__icon', html: icon.check, 'aria-hidden': 'true' })]));
+  const menu = el('div', {
+    id: 'home-filter-menu', class: 'home-filter-menu', role: 'menu', hidden: true, 'aria-label': '显示哪些事项',
+  }, options);
+  const node = el('div', { class: 'home-filter-control', onKeydown: handleKey }, [trigger, menu]);
+
+  function setValue(value) {
+    label.textContent = FILTER_LABELS[value];
+    trigger.setAttribute('aria-label', `显示：${label.textContent}`);
+    for (const option of options) option.setAttribute('aria-checked', String(option.dataset.status === value));
+  }
+
+  function open() {
+    menu.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    document.addEventListener('pointerdown', dismissOutside, true);
+    menu.querySelector('[aria-checked="true"]').focus({ preventScroll: true });
+  }
+
+  function close(restoreFocus = false) {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    trigger.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', dismissOutside, true);
+    if (restoreFocus) trigger.focus({ preventScroll: true });
+  }
+
+  function dismissOutside(event) {
+    if (!node.contains(event.target)) close();
+  }
+
+  function handleKey(event) {
+    if (menu.hidden) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        open();
+      }
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+      return;
+    }
+    if (event.key === 'Tab') {
+      close(true);
+      return;
+    }
+    const index = options.indexOf(document.activeElement);
+    let next;
+    if (event.key === 'ArrowDown') next = (index + 1) % options.length;
+    if (event.key === 'ArrowUp') next = index < 1 ? options.length - 1 : index - 1;
+    if (event.key === 'Home') next = 0;
+    if (event.key === 'End') next = options.length - 1;
+    if (next === undefined) return;
+    event.preventDefault();
+    options[next].focus();
+  }
+
+  setValue(initialValue);
+  return { node, button: trigger, setValue, close };
 }
 
 function project(thread, { filter, fresh, reminder, onPick }) {
