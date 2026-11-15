@@ -1,0 +1,110 @@
+/** 待办列表与共用的新增、修改表单。 */
+import { el, icon, isComposing } from '../dom.js';
+import { toast, sheet, confirmDialog } from '../ui.js';
+import { dueLabel, dueTone } from '../format.js';
+import * as repo from '../repo.js';
+
+export function todoCheckbox(todo, onChange) {
+  return el('button', {
+    class: 'todo__box', role: 'checkbox', 'aria-checked': String(todo.done),
+    'aria-label': todo.title, html: icon.check,
+    onClick: async (event) => {
+      const control = event.currentTarget;
+      control.disabled = true;
+      const pending = todo.done ? [] : repo.todosOfThread(todo.thread_id).filter((item) => !item.done);
+      const index = pending.findIndex((item) => item.id === todo.id);
+      const next = index >= 0 ? pending[index + 1] || pending[index - 1] : null;
+      try {
+        await repo.updateTodo(todo.id, { done: !todo.done });
+        onChange?.({ todoId: todo.id, todoTitle: todo.title, nextTodoId: next?.id, operation: todo.done ? 'reopen' : 'complete' });
+      } catch (error) { toast(error.message); control.disabled = false; }
+    },
+  });
+}
+
+export function renderTodos(threadId, { editing = false, onChange } = {}) {
+  const todos = repo.todosOfThread(threadId);
+  const open = todos.filter((todo) => !todo.done);
+  const done = todos.filter((todo) => todo.done);
+  const row = (todo) => el('div', { class: 'todo', dataset: { done: String(todo.done), todoId: String(todo.id) } }, [
+    todoCheckbox(todo, onChange),
+    el(editing ? 'button' : 'span', { class: 'todo__text', text: todo.title, title: editing ? '修改待办' : null, onClick: editing ? () => editTodo(todo, onChange) : null }),
+    todo.due_date && !todo.done ? el('span', {
+      class: 'todo__due', dataset: { tone: dueTone(todo.due_date) },
+      text: dueLabel(todo.due_date),
+    }) : null,
+  ]);
+  return el('div', { class: 'todos' }, [
+    ...open.map(row),
+    done.length ? el('details', { class: 'work-completed', dataset: { completedThread: String(threadId) } }, [
+      el('summary', { text: '已完成' }),
+      ...done.map(row),
+    ]) : null,
+  ]);
+}
+
+export function editTodo(todo, onChange) {
+  const thread = repo.getThread(todo.thread_id);
+  return todoForm({
+    title: thread ? `修改「${thread.title}」的待办` : '修改待办', content: todo.title, dueDate: todo.due_date,
+    onSave: async (content, date) => {
+      await repo.updateTodo(todo.id, { title: content, due_date: date });
+      return { todoId: todo.id, operation: 'edit' };
+    },
+    onRemove: async () => {
+      const ok = await confirmDialog({
+        title: '删除待办？', message: `将删除「${todo.title}」。`, confirmText: '删除', danger: true,
+        onConfirm: () => repo.deleteTodo(todo.id),
+      });
+      if (!ok) return null;
+      return { focusThreadId: todo.thread_id };
+    },
+    onChange,
+  });
+}
+
+function todoForm({ title, content, dueDate, onSave, onRemove, onChange }) {
+  const text = el('input', { class: 'field', value: content, placeholder: '下一步具体要做什么', 'aria-label': '待办内容' });
+  const date = el('input', { class: 'field', type: 'date', value: dueDate || '', 'aria-label': '待办日期' });
+  const error = el('p', { class: 'form-error', role: 'alert' });
+  let saving = false;
+  const save = el('button', { class: 'btn btn--primary grow', text: '保存', onClick: submit });
+  const clearDate = el('button', { class: 'btn btn--ghost', text: '清除日期', onClick: () => { date.value = ''; sync(); } });
+  const remove = onRemove ? el('button', { class: 'btn btn--ghost todo-remove', text: '删除待办', onClick: () => commit(onRemove, '已删除待办') }) : null;
+  const dialog = sheet({
+    title,
+    footer: ({ close }) => el('div', { class: 'row' }, [el('button', { class: 'btn grow', text: '取消', onClick: close }), save]),
+  });
+  dialog.body.append(text, el('label', { class: 'field-label', text: '日期（可选）', onClick: () => date.focus() }), date,
+    el('div', { class: 'row' }, [clearDate, remove]), error);
+  function sync() {
+    clearDate.hidden = !date.value;
+    save.disabled = saving || !text.value.trim();
+    if (remove) remove.disabled = saving;
+  }
+  async function commit(run, message) {
+    if (saving) return;
+    saving = true; sync();
+    try {
+      const result = await run();
+      if (!result) return;
+      dialog.close(); onChange?.(result); toast(message);
+    } catch (err) { error.textContent = err.message; }
+    finally { saving = false; save.disabled = !text.value.trim(); if (remove) remove.disabled = false; }
+  }
+  function submit() {
+    if (!text.value.trim()) return;
+    commit(() => onSave(text.value, date.value || null), '已保存待办');
+  }
+  text.addEventListener('input', sync);
+  date.addEventListener('input', sync);
+  text.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !isComposing(event)) { event.preventDefault(); submit(); }
+  });
+  sync();
+  return dialog;
+}
+export function todoProgress(threadId) {
+  const todos = repo.todosOfThread(threadId);
+  return { total: todos.length, done: todos.filter((todo) => todo.done).length };
+}

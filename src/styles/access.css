@@ -1,0 +1,52 @@
+.access-page {
+  width: min(100% - 48px, 352px);
+  margin: clamp(52px, 14vh, 140px) auto 48px;
+}
+
+.access-page h1 {
+  font-family: var(--font-record);
+  font-size: clamp(32px, 6vw, 42px);
+  line-height: 1.14;
+}
+
+.access-note {
+  margin: 12px 0 30px;
+  color: var(--ink-2);
+}
+
+.access-field {
+  display: grid;
+  gap: 5px;
+  margin-bottom: 16px;
+}
+
+.access-field label {
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+.access-field input {
+  width: 100%;
+  min-height: 44px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  padding: 8px 11px;
+}
+
+.access-error {
+  margin: 0 0 8px;
+  color: var(--danger);
+  font-size: 14px;
+}
+
+.access-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.access-action:hover { text-decoration: underline; }
+.access-action:disabled { color: var(--ink-3); }

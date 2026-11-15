@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="事线">
+  <rect width="512" height="512" rx="112" fill="#F6F5F1"/>
+  <path d="M168 118 C 168 196, 344 206, 344 286 C 344 362, 236 356, 236 414"
+        fill="none" stroke="#2F5D4F" stroke-width="26" stroke-linecap="round" opacity="0.3"/>
+  <circle cx="168" cy="118" r="40" fill="#2F5D4F"/>
+  <circle cx="344" cy="286" r="34" fill="#2F5D4F"/>
+  <circle cx="236" cy="414" r="26" fill="#8FA99E"/>
+</svg>

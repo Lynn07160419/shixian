@@ -1,0 +1,923 @@
+import * as repo from '../src/repo.js';
+import * as db from '../src/db.js';
+import { serializeBackup, prepareBackup } from '../src/backup.js';
+import { composerCard } from '../src/components/composer.js';
+import { promptDialog, closeSheets, toast, sheet } from '../src/ui.js';
+import { parseTitles, bulkNewThreads } from '../src/components/bulk-new.js';
+import { render as home } from '../src/pages/home.js';
+import { render as inbox } from '../src/pages/inbox.js';
+import { render as detail, destroy as destroyDetail } from '../src/pages/thread.js';
+import { renderWorkMap, taskMeter } from '../src/components/work-map.js';
+import { render as settings } from '../src/pages/settings.js';
+import { start } from '../src/router.js';
+const results = [];
+const assert = (value, message = '断言失败') => { if (!value) throw new Error(message); };
+const equal = (a, b) => assert(JSON.stringify(a) === JSON.stringify(b), `${JSON.stringify(a)} ≠ ${JSON.stringify(b)}`);
+const waitFor = async (check) => {
+  for (let i = 0; i < 100; i++) { if (check()) return; await new Promise((r) => setTimeout(r, 20)); }
+  throw new Error('等待操作完成超时');
+};
+async function rejects(fn, text = '') {
+  try { await fn(); } catch (error) { assert(error.message.includes(text), error.message); return; }
+  throw new Error('预期失败，但操作成功了');
+}
+async function reset() {
+  destroyDetail(); closeSheets(); document.getElementById('app').replaceChildren();
+  await repo.restore({ app: 'shixian', version: 1, threads: [], entries: [], links: [], todos: [], attachments: [] });
+}
+async function test(name, run) {
+  const line = document.createElement('li');
+  document.getElementById('results').appendChild(line);
+  try { await reset(); await run(); results.push({ name, pass: true }); line.className = 'pass'; line.textContent = `通过 · ${name}`; }
+  catch (error) { results.push({ name, pass: false, error: error.stack }); line.className = 'fail'; line.textContent = `失败 · ${name}：${error.message}`; }
+}
+const thread = (title = '测试事线') => repo.createThread({ title });
+const mount = (node) => document.getElementById('app').replaceChildren(node);
+const type = (input, value) => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); };
+const button = (root, text) => [...root.querySelectorAll('button')].find((node) => node.textContent === text);
+const emptyBefore = () => JSON.stringify(repo.dump());
+const recordCount = () => repo.dump().entries.length;
+
+async function run() {
+  if (location.port !== '5189') throw new Error('请先运行 node tools/test-server.mjs，再打开专用测试网址。');
+  await repo.load();
+  await test('空库首页能渲染，首次建立后留在首页', async () => {
+    mount(await home());
+    assert(document.querySelector('.project-list').hidden);
+    button(document, '新建事项').click();
+    const input = document.querySelector('.sheet input'); type(input, '第一件事');
+    button(document.querySelector('.sheet'), '建立').click();
+    await waitFor(() => repo.listThreads().length === 1);
+    assert(!location.hash.includes('/thread/')); assert(document.querySelector('.project.is-fresh'));
+  });
+  await test('全部完结后显示收尾提示，不再当成新用户', async () => {
+    const t = await thread(); await repo.updateThread(t.id, { status: 'done' });
+    mount(await home()); assert(document.getElementById('app').textContent.includes('告一段落'));
+    assert(!document.getElementById('app').textContent.includes('建第一条'));
+  });
+  await test('批量解析保留小数，去序号及批内重复', () => {
+    equal(parseTitles('1. 甲\n（2）乙\n- 丙\n甲\n1.5 万\n5．订票\n１．５ 万\n——'), ['甲', '乙', '丙', '1.5 万', '订票', '１．５ 万', '——']);
+  });
+  await test('批量建立保持输入顺序，并跳过已有标题', async () => {
+    await thread('已有');
+    const result = await repo.createThreads(['甲', '乙', '丙', '已有', '甲']);
+    equal(result.created.map((t) => t.title), ['甲', '乙', '丙']); equal(result.duplicates, 2);
+    equal(repo.listThreads().filter((t) => ['甲','乙','丙'].includes(t.title)).map((t) => t.title), ['甲','乙','丙']);
+  });
+  await test('新建第三层分支会被拒绝', async () => {
+    const p = await thread('主线'); const c = await repo.createThread({ title: '分支', parent_id: p.id });
+    await rejects(() => repo.createThread({ title: '第三层', parent_id: c.id }), '两层'); equal(repo.dump().threads.length, 2);
+  });
+  await test('挂载不能成环，也不能把带分支的主线挂给别人', async () => {
+    const p = await thread('主线'); const c = await repo.createThread({ title: '分支', parent_id: p.id }); const other = await thread('另一条');
+    await rejects(() => repo.setParent(p.id, c.id), '两层'); await rejects(() => repo.setParent(p.id, p.id), '自己');
+    await rejects(() => repo.setParent(p.id, other.id), '两层');
+  });
+  await test('从首页把独立事项合并成子事线，保留待办、进展和附件', async () => {
+    const a = await repo.createThread({ title: '订场地', status: 'waiting', due_date: '2026-12-20', counterpart: '场地负责人' });
+    const b = await thread('排节目'); await repo.updateThread(b.id, { status: 'done' });
+    const separate = await thread('其他项目');
+    const child = await repo.createThread({ title: '原有分支', parent_id: separate.id });
+    const todo = await repo.addTodo(a.id, '等场地方回信', '2026-12-17');
+    const progress = await repo.recordEntry({ content: '已发场地邮件', threadIds: [a.id, b.id], attachments: [{ name: '场地.txt', blob: new Blob(['内容']) }] });
+    const file = await repo.addAttachment({ threadId: b.id, name: '节目单.txt', blob: new Blob(['节目']) });
+    const before = repo.getThread(a.id);
+    mount(await home());
+    assert(button(document, '合并事项').closest('[hidden]'));
+    button(document, '多选').click();
+    assert(!document.querySelector(`[data-thread-id="${child.id}"]`));
+    const pick = (id) => document.querySelector(`.project[data-thread-id="${id}"] [role="checkbox"]`).click();
+    pick(a.id);
+    const merge = button(document, '合并事项');
+    assert(merge.disabled);
+    const filter = document.querySelector('.home-filter');
+    filter.value = 'done'; filter.dispatchEvent(new Event('change'));
+    assert(document.querySelector('.home-batch-actions [role="status"]').textContent.includes('1 件未显示'));
+    pick(b.id);
+    filter.value = 'all'; filter.dispatchEvent(new Event('change'));
+    pick(separate.id); assert(merge.disabled);
+    pick(separate.id); assert(!merge.disabled);
+    merge.click();
+    let dialog = document.querySelector('.sheet');
+    equal([...dialog.querySelectorAll('.merge-preview li')].map((row) => row.textContent), [a.title, b.title]);
+    button(dialog, '取消').click();
+    assert(!merge.disabled && !repo.parentOf(a.id));
+    merge.click();
+    dialog = document.querySelector('.sheet');
+    type(dialog.querySelector('input'), '  活动筹备  ');
+    button(dialog, '确认合并').click();
+    await waitFor(() => button(document, '活动筹备'));
+    const group = repo.parentOf(a.id);
+    equal(repo.parentOf(b.id).id, group.id);
+    equal([...document.querySelectorAll('.project__title')].map((row) => row.textContent).sort(), ['其他项目', '活动筹备']);
+    equal(document.activeElement.textContent, '活动筹备');
+    equal(repo.getThread(group.id).status, 'waiting');
+    equal(repo.getThread(group.id).open_todos, 1);
+    equal(repo.getThread(group.id).entry_count, 1);
+    equal(repo.getThread(a.id).waiting_since, before.waiting_since);
+    equal(repo.getThread(a.id).due_date, before.due_date);
+    equal(repo.getThread(a.id).counterpart, before.counterpart);
+    equal(repo.getThread(b.id).status, 'done');
+    equal(repo.todosOfThread(a.id)[0], todo);
+    equal(repo.entriesOfThread(group.id, { includeChildren: true })[0].id, progress.id);
+    equal(await repo.entriesOfThread(a.id)[0].attachments[0].blob.text(), '内容');
+    equal(repo.attachmentsOfThread(b.id)[0].id, file.id);
+    destroyDetail(); mount(await detail({ params: [String(group.id)] }));
+    equal([...document.querySelectorAll('.work-lane')].map((row) => row.getAttribute('aria-label')), [a.title, b.title]);
+  });
+  await test('事项合并在写入前重新校验层级，失败时不留下半成品', async () => {
+    const a = await thread('甲'); const b = await thread('乙');
+    await rejects(() => repo.mergeThreads({ title: '合并甲', threadIds: [a.id, a.id] }), '两件');
+    const child = await repo.createThread({ title: '子事线', parent_id: b.id });
+    await rejects(() => repo.mergeThreads({ title: '合并甲乙', threadIds: [a.id, b.id] }), '已有子事线');
+    await rejects(() => repo.mergeThreads({ title: '合并甲乙', threadIds: [a.id, child.id] }), '已是子事线');
+    equal((await db.getAll('threads')).length, 3);
+    await repo.setParent(child.id, null);
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'threads' && args[0].id === b.id) throw new DOMException('模拟合并写入失败', 'UnknownError');
+      return original.apply(this, args);
+    };
+    try { await rejects(() => repo.mergeThreads({ title: '合并甲乙', threadIds: [a.id, b.id] }), '模拟合并写入失败'); }
+    finally { IDBObjectStore.prototype.put = original; }
+    const rows = await db.getAll('threads');
+    equal(rows.map((row) => row.id), [a.id, b.id, child.id]);
+    assert(rows.every((row) => !row.parent_id));
+  });
+  await test('父子共享记录只统计一次，分支状态正确汇总', async () => {
+    const p = await thread('主线'); const c = await repo.createThread({ title: '分支', parent_id: p.id });
+    await repo.recordEntry({ content: '共同进展', threadIds: [p.id, c.id, c.id] });
+    equal(repo.getThread(p.id).entry_count, 1); equal(repo.dump().links.length, 2);
+    await repo.updateThread(c.id, { status: 'waiting' }); equal(repo.getThread(p.id).status, 'waiting');
+    const since = repo.getThread(c.id).waiting_since;
+    const closed = await repo.completeThread(p.id); equal(repo.getThread(p.id).status, 'done'); equal(repo.getThread(c.id).status, 'done');
+    await repo.undoCompleteThread(closed); equal(repo.getThread(p.id).status, 'waiting'); equal(repo.getThread(c.id).waiting_since, since);
+  });
+  await test('补记及修改发生时间后重新排序', async () => {
+    const t = await thread();
+    const recent = await repo.recordEntry({ content: '新', threadIds: [t.id], occurredAt: '2026-11-12T01:00:00Z' });
+    const old = await repo.recordEntry({ content: '旧', threadIds: [t.id], occurredAt: '2026-11-10T01:00:00Z' });
+    equal(repo.entriesOfThread(t.id).map((e) => e.id), [recent.id, old.id]);
+    await repo.updateEntry(old.id, { occurred_at: '2026-11-13T01:00:00Z' });
+    equal(repo.getThread(t.id).last_entry.id, old.id);
+  });
+  await test('刚切到等待不会因为旧记录立刻催办，补记不会重置等待', async () => {
+    const t = await thread(); await repo.recordEntry({ content: '旧消息', threadIds: [t.id], occurredAt: '2020-01-01T00:00:00Z' });
+    await repo.updateThread(t.id, { status: 'waiting' }); const since = repo.getThread(t.id).waiting_since;
+    assert(!repo.attentionItems().some((i) => i.reason === '该催一下'));
+    await repo.recordEntry({ content: '补记', threadIds: [t.id], occurredAt: '2020-01-02T00:00:00Z' });
+    equal(repo.getThread(t.id).waiting_since, since);
+  });
+  await test('首页一次删除多个事项，保留进展和附件；出错时全部保留', async () => {
+    const p = await thread('主线'); const c = await repo.createThread({ title: '分支', parent_id: p.id });
+    const other = await thread('另一件事'); const keep = await thread('保留的事');
+    await repo.addTodo(p.id, '主线待办'); await repo.addTodo(c.id, '分支待办');
+    const archived = await repo.recordEntry({ content: '所选事项共用记录', threadIds: [p.id, c.id, other.id],
+      attachments: [{ name: '随记录保留.txt', blob: new Blob(['附件']) }] });
+    await repo.addAttachment({ threadId: p.id, name: '事项专属.txt', blob: new Blob(['事项']) });
+    await repo.addAttachment({ threadId: c.id, entryId: archived.id, name: '随记录转移.txt', blob: new Blob(['记录']) });
+    const shared = await repo.recordEntry({ content: '跨事项记录', threadIds: [c.id, other.id, keep.id] });
+    mount(await home());
+    button(document, '多选').click();
+    button(document, '全选').click();
+    equal(document.querySelectorAll('.project [aria-checked="true"]').length, 3);
+    button(document, '取消全选').click();
+    const remove = button(document, '删除所选');
+    assert(remove.disabled);
+    for (const thread of [p, other]) document.querySelector(`.project[data-thread-id="${thread.id}"] [role="checkbox"]`).click();
+    remove.click();
+    const dialog = document.querySelector('.sheet');
+    assert(dialog.textContent.includes('删除所选的 2 件事项'));
+    assert(dialog.textContent.includes('「主线」、「另一件事」'));
+    assert(dialog.textContent.includes('1 条子事线、2 项待办、1 个事项附件'));
+    assert(dialog.textContent.includes('1 条进展'));
+    button(dialog, '取消').click(); assert(repo.getThread(p.id) && repo.getThread(c.id) && repo.getThread(other.id));
+    remove.click();
+    const original = IDBObjectStore.prototype.delete;
+    IDBObjectStore.prototype.delete = function (...args) {
+      if (this.name === 'threads' && args[0] === other.id) throw new DOMException('模拟删除失败', 'UnknownError');
+      return original.apply(this, args);
+    };
+    try {
+      button(document.querySelector('.sheet'), '删除').click();
+      await waitFor(() => document.querySelector('.sheet .form-error')?.textContent.includes('模拟删除失败'));
+      equal((await db.getAll('threads')).length, 4); equal(repo.inboxCount(), 0);
+    } finally { IDBObjectStore.prototype.delete = original; }
+    button(document.querySelector('.sheet'), '删除').click();
+    await waitFor(() => remove.closest('[hidden]'));
+    equal(repo.listThreads().map((t) => t.id), [keep.id]);
+    assert(!repo.getThread(c.id)); equal(repo.dump().todos, []);
+    equal(repo.inboxEntries().map((entry) => entry.id), [archived.id]);
+    equal(repo.inboxEntries()[0].attachments.map((a) => a.file_name), ['随记录保留.txt', '随记录转移.txt']);
+    equal(repo.entriesOfThread(keep.id)[0].id, shared.id);
+    await prepareBackup(await serializeBackup(repo.dump({ includeBlobs: true })));
+  });
+  await test('多归属记录摘掉一路后不误报回收件箱', async () => {
+    const a = await thread('甲'); const b = await thread('乙');
+    const e = await repo.recordEntry({ content: '共同进展', threadIds: [a.id,b.id] });
+    equal((await repo.detachEntry(e.id, a.id)).inbox, false); equal(repo.inboxCount(), 0);
+    equal((await repo.detachEntry(e.id, b.id)).inbox, true); equal(repo.inboxCount(), 1);
+  });
+  await test('批量归类遇到无效目标时整批不变', async () => {
+    const e = await repo.recordEntry({ content: '未归类' });
+    await rejects(() => repo.attachEntries([e.id], [9999]), '不在了'); equal(repo.inboxCount(), 1); equal(repo.dump().links.length, 0);
+  });
+  await test('已完结事线可搜索，附件名也能搜索', async () => {
+    const t = await thread('归档合同'); await repo.updateThread(t.id, { status: 'done' });
+    await repo.recordEntry({ content: '', threadIds: [t.id], attachments: [{ name: '签字版本.txt', blob: new Blob(['附件']) }] });
+    equal(repo.searchThreads('合同', 20, { includeDone: true }).length, 1); equal(repo.searchEntries('签字').length, 1);
+  });
+  await test('待办日期可修改，已完结的事不再产生待办催办', async () => {
+    const t = await thread(); const todo = await repo.addTodo(t.id, '待办', '2020-01-01');
+    equal(repo.attentionItems()[0].reason, '待办逾期');
+    await repo.updateTodo(todo.id, { due_date: repo.todayYmd(), title: '改过的待办' });
+    equal(repo.todosOfThread(t.id)[0].title, '改过的待办');
+    await repo.updateThread(t.id, { status: 'done' }); equal(repo.dueTodos().length, 0);
+  });
+  await test('在办数量按主线的实际状态统计', async () => {
+    const p = await thread('主线'); const c = await repo.createThread({ title: '分支', parent_id: p.id });
+    equal((await repo.stats()).active, 1); await repo.updateThread(c.id, { status: 'done' }); equal((await repo.stats()).active, 0);
+  });
+  await test('同标签页并发建立不重复编号、不丢条目', async () => {
+    const rows = await Promise.all(Array.from({ length: 12 }, (_, i) => thread(`并发 ${i}`)));
+    equal(new Set(rows.map((r) => r.id)).size, 12); equal((await db.getAll('threads')).length, 12);
+  });
+  await test('删除后不复用编号，避免旧页面改到新记录', async () => {
+    const a = await thread('会删除'); await repo.deleteThread(a.id); const b = await thread('新建');
+    assert(b.id > a.id);
+    const e = await repo.recordEntry({ content: '旧记录' }); await repo.deleteEntry(e.id);
+    const f = await repo.recordEntry({ content: '新记录' }); assert(f.id > e.id);
+  });
+  await test('两个独立内存实例并发写入不覆盖彼此', async () => {
+    const other = await import('../src/repo.js?second-instance'); await other.load();
+    const rows = await Promise.all(Array.from({length:8}, (_,i) => (i % 2 ? other : repo).createThread({title:`并发实例 ${i}`})));
+    equal(new Set(rows.map((r) => r.id)).size,8); equal((await db.getAll('threads')).length,8);
+  });
+  await test('弹窗键盘焦点限制在弹窗内，关闭后返回触发处', async () => {
+    const trigger = document.createElement('button'); trigger.textContent = '打开'; mount(trigger); trigger.focus();
+    const result = promptDialog({title:'焦点测试'}); await waitFor(() => document.activeElement?.tagName === 'INPUT');
+    assert(document.getElementById('app').inert);
+    const close = document.querySelector('.sheet button[aria-label="关闭"]'); close.focus();
+    close.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true}));
+    equal(document.activeElement.textContent, '确定');
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    equal(await result,null); assert(!document.getElementById('app').inert); assert(document.activeElement === trigger);
+  });
+  await test('无效附件不会留下半条记录或关联', async () => {
+    const t = await thread();
+    await rejects(() => repo.recordEntry({ content: '不可部分保存', threadIds: [t.id], attachments: [{ blob: null }] }), '附件');
+    equal(recordCount(), 0); equal((await db.getAll('entries')).length, 0); equal((await db.getAll('links')).length, 0);
+  });
+  await test('写入配额错误时所有表回滚，内存也不显示假成功', async () => {
+    const t = await thread(); const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) { if (this.name === 'attachments') throw new DOMException('quota', 'QuotaExceededError'); return original.apply(this, args); };
+    try { await rejects(() => repo.recordEntry({ content: '失败记录', threadIds: [t.id], attachments: [{ blob: new Blob(['x']) }] }), '空间不足'); }
+    finally { IDBObjectStore.prototype.put = original; }
+    equal(recordCount(), 0); equal((await db.getAll('entries')).length, 0); equal((await db.getAll('links')).length, 0);
+  });
+  await test('请求成功但事务随后取消，不能报保存成功', async () => {
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) { const request = original.apply(this, args); if (this.name === 'entries') request.addEventListener('success', () => this.transaction.abort()); return request; };
+    try { await rejects(() => repo.recordEntry({ content: '事务取消' })); }
+    finally { IDBObjectStore.prototype.put = original; }
+    equal(recordCount(), 0); equal((await db.getAll('entries')).length, 0);
+  });
+  await test('完整备份可恢复附件原始字节', async () => {
+    const t = await thread(); const bytes = new Uint8Array([0,1,127,128,254,255]);
+    await repo.recordEntry({ content: '带附件', threadIds: [t.id], attachments: [{ name: 'sample.bin', blob: new Blob([bytes]) }] });
+    const backup = await serializeBackup(repo.dump({ includeBlobs: true }));
+    await repo.restore(backup); const restored = repo.entriesOfThread(t.id)[0].attachments[0];
+    equal([...new Uint8Array(await restored.blob.arrayBuffer())], [...bytes]);
+  });
+  await test('旧版文字备份仍能恢复，并标识缺失的附件', async () => {
+    const t = await thread(); await repo.recordEntry({ content: '', threadIds: [t.id], attachments: [{ name: 'old.txt', blob: new Blob(['旧附件']) }] });
+    const legacy = repo.dump(); await repo.restore(legacy);
+    equal((await repo.stats()).missingAttachments, 1); equal((await repo.stats()).attachmentBytes, 0);
+  });
+  await test('错误、残缺、重复编号的备份不会清空原数据', async () => {
+    await thread('保留'); const existing = repo.dump();
+    await rejects(() => repo.restore({ app: 'other' }), '不是事线');
+    await rejects(() => repo.restore({ app: 'shixian', threads: [] }), '不完整');
+    await rejects(() => repo.restore({ ...existing, threads: [...existing.threads, existing.threads[0]] }), '重复');
+    equal(repo.listThreads()[0].title, '保留'); equal((await db.getAll('threads')).length, 1);
+  });
+  await test('损坏附件和无效日期的备份会在写入前拒绝', async () => {
+    const t = await thread(); await repo.recordEntry({ content: '附件', attachments: [{ name: 'x', blob: new Blob(['x']) }] });
+    const snapshot = await serializeBackup(repo.dump({ includeBlobs: true }));
+    snapshot.attachments[0].data_base64 = '!!!!'; await rejects(() => repo.restore(snapshot), '编码');
+    const badDate = repo.dump(); badDate.threads = [{ ...badDate.threads[0], due_date: '2026-02-30' }];
+    await rejects(() => repo.restore(badDate), '日期'); equal(repo.getThread(t.id).title, '测试事线');
+  });
+  await test('覆盖恢复写入失败会保留旧库', async () => {
+    const t = await thread('原库'); const snapshot = repo.dump(); snapshot.threads = [{ ...snapshot.threads[0], title: '新库' }];
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) { if (this.name === 'threads') throw new DOMException('quota', 'QuotaExceededError'); return original.apply(this, args); };
+    try { await rejects(() => repo.restore(snapshot), '空间不足'); } finally { IDBObjectStore.prototype.put = original; }
+    equal(repo.getThread(t.id).title, '原库'); equal((await db.getAll('threads'))[0].title, '原库');
+  });
+  await test('中文候选词确认不会提交新建弹窗', async () => {
+    const pending = promptDialog({ title: '输入法测试' }); const input = document.querySelector('.sheet input');
+    type(input, '中文'); input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }));
+    assert(document.querySelector('.sheet')); input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    equal(await pending, '中文');
+  });
+  await test('详情录入回车换行，快捷键重复提交只保存一次', async () => {
+    const t = await thread(); mount(await detail({ params: [String(t.id), 'records'] }));
+    const input = document.querySelector('.compose--detail textarea'); type(input, '不会误发');
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); equal(recordCount(), 0);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true, bubbles: true })); equal(recordCount(), 0);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
+    await waitFor(() => recordCount() === 1); await waitFor(() => input.value === ''); equal(recordCount(), 1);
+  });
+  await test('首页无需弹窗即可写，切页保留草稿，直接保存到收件箱', async () => {
+    mount(await home()); const input = document.querySelector('.compose--home textarea');
+    assert(input && !document.querySelector('.sheet'));
+    type(input, '还没写完的消息');
+    mount(await inbox()); mount(await home());
+    const next = document.querySelector('.compose--home textarea');
+    equal(next.value, '还没写完的消息');
+    button(document, '存为进展').click();
+    await waitFor(() => next.value === '');
+    equal(repo.inboxEntries()[0].content, '还没写完的消息');
+    equal(document.querySelector('.home-nav a[href="#/inbox"]').getAttribute('aria-label'), '收件箱，1 条待归类');
+  });
+  await test('首页可把已输入的文字存为独立待办，支持截止日、备份和勾选', async () => {
+    mount(await home());
+    const input = document.querySelector('.compose--home textarea');
+    const actions = document.querySelector('.compose__actions');
+    assert(input.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING);
+    assert(!button(document, '记待办') && !button(document, '记进展'));
+    type(input, '要记英语单词');
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
+    equal(document.activeElement, button(actions, '存为进展'));
+    equal(recordCount(), 0);
+    equal(input.value, '要记英语单词');
+    button(document, '截止日').click();
+    type(document.querySelector('.sheet input[type="date"]'), repo.todayYmd());
+    button(document.querySelector('.sheet'), '确定').click();
+    button(actions, '存为待办').click();
+    const list = document.querySelector('.home-todos');
+    await waitFor(() => !!list.querySelector('[role="checkbox"]'));
+    equal(recordCount(), 0); equal(repo.listThreads().length, 0);
+    const backup = await serializeBackup(repo.dump({ includeBlobs: true }));
+    await repo.restore(backup);
+    equal(repo.todosOfThread(null).map((todo) => [todo.title, todo.due_date]), [['要记英语单词', repo.todayYmd()]]);
+    list.querySelector('[role="checkbox"]').click();
+    await waitFor(() => !!list.querySelector('.todo[data-done="true"]'));
+    assert(!list.querySelector('h2'));
+    assert(!list.querySelector('details').open);
+  });
+  await test('首页可只把待办归到一个子事线，进展仍可独立记入收件箱', async () => {
+    const parent = await thread('总事项');
+    const child = await repo.createThread({ title: '子事线', parent_id: parent.id });
+    mount(await home());
+    const input = document.querySelector('.compose--home textarea');
+    type(input, '确认负责人');
+    button(document, '归到事项').click();
+    document.querySelector(`[data-choice-key="thread:${parent.id}"]`).click();
+    document.querySelector(`[data-choice-key="thread:${child.id}"]`).click();
+    button(document.querySelector('.sheet'), '选中 2 条事线').click();
+    await waitFor(() => document.querySelectorAll('.compose__chosen .chip').length === 2);
+    button(document, '存为待办').click();
+    button(document.querySelector('.sheet'), '取消').click();
+    await waitFor(() => !button(document, '存为待办').disabled);
+    equal(input.value, '确认负责人');
+    button(document, '存为待办').click();
+    document.querySelector(`[data-choice-key="thread:${child.id}"]`).click();
+    button(document.querySelector('.sheet'), '确认归属').click();
+    await waitFor(() => input.value === '');
+    equal(repo.todosOfThread(child.id).map((todo) => todo.title), ['确认负责人']);
+    equal(repo.todosOfThread(parent.id), []);
+    equal(repo.todosOfThread(null), []);
+    equal(document.querySelectorAll('.project').length, 1);
+    type(input, '负责人已回复');
+    button(document, '存为进展').click();
+    await waitFor(() => input.value === '');
+    equal(repo.inboxEntries().map((entry) => entry.content), ['负责人已回复']);
+  });
+  await test('纯图片在收件箱有可点开的预览', async () => {
+    const blob = new Blob([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l6kAAAAASUVORK5CYII='), (c) => c.charCodeAt(0))], { type: 'image/png' });
+    await repo.recordEntry({ content: '', attachments: [{ name: '截图.png', blob }] }); mount(await inbox());
+    assert(document.querySelector('button[aria-label="查看图片：截图.png"]'));
+    assert(!document.querySelector('.thread--inbox .inbox-text'));
+  });
+  await test('附件保存失败时保留输入和文件，重试只生成一条记录', async () => {
+    const { node } = composerCard(); mount(node); const input = node.querySelector('textarea'); type(input, '保存失败后继续');
+    const clipboard = new DataTransfer(); clipboard.items.add(new File(['附件内容'], '验收.txt', { type: 'text/plain' }));
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: clipboard, bubbles: true }));
+    await waitFor(() => !!node.querySelector('.tray__item') && !node.querySelector('.tray__item.is-busy'));
+    const saveProgress = button(node, '存为进展');
+    assert(button(node, '存为待办').disabled);
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) { if (this.name === 'attachments') throw new DOMException('quota', 'QuotaExceededError'); return original.apply(this, args); };
+    try {
+      saveProgress.click(); await waitFor(() => !saveProgress.disabled);
+      equal(input.value, '保存失败后继续'); assert(node.querySelector('.tray__item')); equal(recordCount(), 0);
+    } finally { IDBObjectStore.prototype.put = original; }
+    saveProgress.click(); await waitFor(() => input.value === '');
+    equal(recordCount(), 1); equal(repo.inboxEntries()[0].attachments.length, 1);
+  });
+  await test('总览只预览少量待办和最近进展，定位与子事线详情仍能查看其余待办', async () => {
+    const p = await thread('总项目');
+    const c = await repo.createThread({ title: '流程', parent_id: p.id });
+    await repo.addTodo(c.id, '出一版流程'); await repo.addTodo(c.id, '确认时长');
+    const third = await repo.addTodo(c.id, '后续待办');
+    await repo.recordEntry({ content: '先询问流程', threadIds: [c.id], occurredAt: '2026-11-10T01:00:00Z' });
+    await repo.recordEntry({ content: '节目单已经确认', threadIds: [c.id], occurredAt: '2026-11-11T01:00:00Z' });
+    await repo.recordEntry({ content: '主线的提醒', threadIds: [p.id], occurredAt: '2026-11-12T01:00:00Z' });
+    mount(await detail({ params: [String(p.id)] }));
+    equal(document.querySelectorAll('.work-todo').length, 2);
+    assert(document.querySelector('.work-lane').textContent.includes('出一版流程'));
+    equal(document.querySelector('.work-lane__note').textContent, '另有 1 项待办');
+    assert(!document.querySelector(`[data-todo-id="${third.id}"]`));
+    equal(document.querySelector('.work-latest__text').textContent, '节目单已经确认');
+    equal([...document.querySelectorAll('.work-lane a[href]')].map((link) => link.hash), [`#/thread/${c.id}`]);
+    equal(document.querySelectorAll('.task-meter').length, 1);
+    equal(document.querySelector('.thread-head .task-meter').dataset.total, '3');
+    assert(!document.querySelector('.tl-item')); assert(!document.querySelector('.dock'));
+    assert(renderWorkMap(repo.getThread(p.id), { revealTodoId: third.id }).querySelector(`[data-todo-id="${third.id}"]`));
+    destroyDetail(); mount(await detail({ params: [String(c.id)] }));
+    equal(document.querySelector('.detail-page h1').textContent, '流程');
+    equal(document.querySelector('.latest-context__text').textContent, '节目单已经确认');
+    assert(!document.querySelector('.latest-context a[href], .latest-context button'));
+    equal(document.querySelectorAll('.todo[data-done="false"]').length, 3);
+    destroyDetail(); mount(await detail({ params: [String(p.id), 'records'] }));
+    equal(document.querySelectorAll('.tl-item').length, 3);
+    assert(!document.querySelector('.work-map'));
+  });
+  await test('总览勾选后收起已完成待办，撤销后恢复原项和完成数', async () => {
+    const p = await thread('总项目'); const c = await repo.createThread({ title: '分支', parent_id: p.id });
+    const todo = await repo.addTodo(c.id, '核对名单');
+    mount(await detail({ params: [String(p.id)] }));
+    document.querySelector('.work-todo [role="checkbox"]').click();
+    await waitFor(() => document.querySelector('.thread-head .task-meter').dataset.done === '1');
+    equal(repo.getThread(p.id).done_todos, 1); equal(repo.getThread(c.id).done_todos, 1);
+    const completed = document.querySelector('.work-lane .work-completed');
+    const summary = completed.querySelector('summary');
+    assert(!completed.open);
+    assert(!document.querySelector('.work-lane__note'));
+    equal(document.activeElement, summary);
+    summary.click();
+    assert(completed.open);
+    equal(completed.querySelector('[role="checkbox"]').getAttribute('aria-checked'), 'true');
+    const confirmation = [...document.querySelectorAll('.toast:not(.is-out)')].find((node) => node.textContent.includes(`已完成「${todo.title}」`));
+    assert(confirmation, '总览没有给出撤销提示');
+    button(confirmation, '撤销').click();
+    await waitFor(() => document.querySelector('.thread-head .task-meter').dataset.done === '0');
+    equal(repo.todosOfThread(c.id).find((t) => t.id === todo.id).done, false);
+    equal(document.activeElement.getAttribute('aria-label'), todo.title);
+  });
+  await test('首页等待筛选保留主事项，不展开等待分支', async () => {
+    const p = await thread('混合状态项目');
+    await repo.createThread({ title: '进行中的分支', parent_id: p.id });
+    await repo.createThread({ title: '等待材料', parent_id: p.id, status: 'waiting' });
+    mount(await home()); equal(repo.getThread(p.id).status, 'active');
+    const select = document.querySelector('.home-filter');
+    equal(select.querySelector('[value="waiting"]').textContent, '等回复');
+    select.value = 'waiting'; select.dispatchEvent(new Event('change'));
+    equal(document.querySelector('.overview-hero__sub').textContent, '1 件有工作在等回复');
+    equal(document.querySelectorAll('.project').length, 1);
+    equal(document.querySelectorAll('.work-lane').length, 0);
+    assert(document.querySelector('.project').textContent.includes('有工作在等回复'));
+    assert(!document.getElementById('app').textContent.includes('等待材料'));
+  });
+  await test('页内改分支状态保留基本信息草稿，整件完结直接进入确认', async () => {
+    const p = await thread('项目'); const c = await repo.createThread({ title: '唯一分支', parent_id: p.id });
+    mount(await detail({ params: [String(p.id)] }));
+    button(document, '编辑事项').click();
+    type(document.querySelector('.detail-editor [aria-label="事项名称"]'), '更新的项目');
+    type(document.querySelector('.detail-editor [aria-label="截止日"]'), '2026-12-20');
+    type(document.querySelector('.detail-editor [aria-label="相关人"]'), '联络同事');
+    button(document.querySelector('.work-lane'), '等回复').click();
+    await waitFor(() => repo.getThread(p.id).status === 'waiting');
+    await waitFor(() => document.querySelector('.work-lane').dataset.status === 'waiting');
+    const selected = document.querySelector('.work-lane [aria-pressed="true"]');
+    equal(selected.textContent, '等回复'); equal(document.activeElement, selected);
+    assert(!document.querySelector('.sheet'));
+    equal(document.querySelector('.detail-editor [aria-label="事项名称"]').value, '更新的项目');
+    equal(document.querySelector('.detail-editor [aria-label="截止日"]').value, '2026-12-20');
+    button(document, '保存基本信息').click();
+    await waitFor(() => document.querySelector('.detail-page h1').textContent === '更新的项目');
+    equal(repo.getThread(p.id).due_date, '2026-12-20'); equal(repo.getThread(p.id).counterpart, '联络同事');
+    equal(repo.getThread(p.id).status, 'waiting');
+    button(document, '完结整件事').click();
+    assert(document.querySelector('.sheet').textContent.includes('1 条子事线将标为已完结'));
+    equal(repo.getThread(p.id).status, 'waiting');
+    button(document.querySelector('.sheet'), '确认完结').click();
+    await waitFor(() => repo.getThread(p.id).status === 'done');
+    equal(repo.getThread(c.id).status, 'done');
+  });
+  await test('进展视图按分支筛选，主线与分支共用记录不重复', async () => {
+    const p = await thread('项目'); const a = await repo.createThread({ title: '甲分支', parent_id: p.id });
+    const b = await repo.createThread({ title: '乙分支', parent_id: p.id });
+    await repo.recordEntry({ content: '共用记录', threadIds: [p.id, a.id] });
+    await repo.recordEntry({ content: '乙的记录', threadIds: [b.id] });
+    mount(await detail({ params: [String(p.id), 'records'] }));
+    equal(document.querySelectorAll('.tl-item').length, 2);
+    const select = document.querySelector('.record-filter'); select.value = String(a.id); select.dispatchEvent(new Event('change'));
+    equal(document.querySelectorAll('.tl-item').length, 1);
+    assert(document.querySelector('.tl-item').textContent.includes('共用记录'));
+    select.value = String(b.id); select.dispatchEvent(new Event('change'));
+    assert(document.querySelector('.tl-item').textContent.includes('乙的记录'));
+  });
+  await test('进展记录内直接写，分支草稿独立且保存后在列表可见', async () => {
+    const p = await thread('项目'); const c = await repo.createThread({ title: '分支', parent_id: p.id });
+    mount(await detail({ params: [String(p.id), 'records'], query: new URLSearchParams({ filter: p.id }) }));
+    const input = () => document.querySelector('.compose--detail textarea');
+    const target = () => document.querySelector('.compose-scope select');
+    equal([...document.querySelectorAll('.detail-tabs button')].map((node) => node.textContent), ['总览', '进展记录', '待办记录']);
+    assert(!button(document, '记进展') && !document.querySelector('.sheet'));
+    type(input(), '主线草稿');
+    const select = target(); select.value = String(c.id); select.dispatchEvent(new Event('change'));
+    type(input(), '分支进展');
+    select.value = String(p.id); select.dispatchEvent(new Event('change'));
+    equal(input().value, '主线草稿');
+    select.value = String(c.id); select.dispatchEvent(new Event('change'));
+    equal(input().value, '分支进展');
+    destroyDetail(); mount(await detail({ params: [String(p.id), 'todos'] }));
+    equal(input().value, '');
+    destroyDetail(); mount(await detail({ params: [String(p.id), 'records'], query: new URLSearchParams({ filter: p.id }) }));
+    equal(target().value, String(c.id));
+    equal(input().value, '分支进展');
+    const file = new File(['附件内容'], '场地.txt', { type: 'text/plain' });
+    const transfer = new DataTransfer(); transfer.items.add(file);
+    const picker = document.querySelector('.compose--detail input[type="file"]');
+    picker.files = transfer.files; picker.dispatchEvent(new Event('change'));
+    await waitFor(() => !!button(document, '保存进展') && !button(document, '保存进展').disabled);
+    input().focus();
+    button(document, '保存进展').click();
+    await waitFor(() => document.querySelector('.tl-item')?.textContent.includes('分支进展'));
+    equal(document.activeElement, input());
+    equal(input().value, '');
+    equal(document.querySelector('.record-filter').value, String(c.id));
+    equal(repo.entriesOfThread(c.id).map((e) => e.content), ['分支进展']);
+    equal(await repo.entriesOfThread(c.id)[0].attachments[0].blob.text(), '附件内容');
+    equal(repo.entriesOfThread(p.id).length, 0);
+  });
+  await test('待办记录直接新增分支待办，失败保留输入，重试只新增一项', async () => {
+    const p = await thread('项目'); const t = await repo.createThread({ title: '分支', parent_id: p.id });
+    const previous = await repo.addTodo(p.id, '已完成的事项'); await repo.updateTodo(previous.id, { done: true });
+    mount(await detail({ params: [String(p.id), 'todos'] }));
+    equal(document.querySelector('.work-completed summary').textContent, '已完成');
+    const target = document.querySelector('.compose-scope select');
+    target.value = String(t.id); target.dispatchEvent(new Event('change'));
+    const input = document.querySelector('.compose--detail textarea'); type(input, '待保存的下一步');
+    button(document, '截止日').click();
+    type(document.querySelector('.sheet input[type="date"]'), '2026-12-20');
+    button(document.querySelector('.sheet'), '确定').click();
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) { if (this.name === 'todos') throw new DOMException('quota', 'QuotaExceededError'); return original.apply(this, args); };
+    try {
+      button(document, '添加待办').click();
+      await waitFor(() => [...document.querySelectorAll('.toast:not(.is-out)')].some((node) => node.textContent.includes('本地空间不足')));
+      equal(input.value, '待保存的下一步'); equal(repo.todosOfThread(t.id).length, 0);
+    } finally { IDBObjectStore.prototype.put = original; }
+    button(document, '添加待办').click();
+    await waitFor(() => document.querySelector('.todo-records').textContent.includes('待保存的下一步'));
+    equal(repo.todosOfThread(t.id).length, 1);
+    equal(repo.todosOfThread(t.id)[0].due_date, '2026-12-20');
+    equal(repo.todosOfThread(p.id).length, 1);
+    equal(input.value, '');
+  });
+  await test('编辑时每条子事线直接显示状态、删除和待办入口', async () => {
+    const p = await thread('项目'); const a = await repo.createThread({ title: '第一路', parent_id: p.id });
+    await repo.createThread({ title: '第二路', parent_id: p.id });
+    const todo = await repo.addTodo(a.id, '完成这一项');
+    await repo.recordEntry({ content: '最新进展', threadIds: [a.id] });
+    const before = renderWorkMap(repo.getThread(p.id), { editing: true }); mount(before);
+    assert(!before.querySelector('.work-lane__toggle'));
+    for (const lane of before.querySelectorAll('.work-lane')) {
+      assert(getComputedStyle(lane.querySelector('.work-lane__content')).display !== 'none');
+      equal(lane.querySelectorAll('.work-status-option').length, 3);
+      assert(button(lane, '删除子事线'));
+    }
+    assert(button(before, '完成这一项'));
+    await repo.updateTodo(todo.id, { done: true });
+    const after = renderWorkMap(repo.getThread(p.id), { editing: true }); mount(after);
+    equal(after.querySelectorAll('.work-status-options').length, 2);
+    equal(after.querySelector('.work-completed summary').textContent, '已完成 1 项');
+  });
+  await test('未列待办时不显示虚假的百分比，分支位置不随新消息变化', async () => {
+    const p = await thread('项目'); const a = await repo.createThread({ title: '第一路', parent_id: p.id });
+    const b = await repo.createThread({ title: '第二路', parent_id: p.id });
+    assert(!taskMeter(repo.getThread(p.id)).querySelector('[role="progressbar"]'));
+    await repo.recordEntry({ content: '后来的消息', threadIds: [b.id] });
+    const map = renderWorkMap(repo.getThread(p.id));
+    equal([...map.querySelectorAll('.work-lane')].map((n) => Number(n.dataset.threadId)), [a.id,b.id]);
+  });
+  await test('分支默认只看内容，进入编辑后可改待办，退出后恢复简洁展示', async () => {
+    const p = await thread('项目'); const c = await repo.createThread({ title: '分支', parent_id: p.id });
+    await repo.addTodo(c.id, '原待办'); mount(await detail({ params: [String(p.id)] }));
+    assert(document.querySelector('h3.work-lane__title'));
+    assert(!document.querySelector('.work-status-options, button.work-todo__text, .work-add, .coordination-add'));
+    assert(document.querySelector('.work-todo [role="checkbox"]'));
+    button(document, '编辑事项').click();
+    assert(!document.querySelector('.detail-editor').hidden);
+    assert(!document.querySelector('.thread-head button.work-status'));
+    assert(!button(document, '事项设置'));
+    equal(document.querySelectorAll('[data-edit-action="new-branch"]').length, 1);
+    assert(button(document, '删除事项'));
+    document.querySelector('button.work-todo__text').click();
+    type(document.querySelector('[aria-label="待办内容"]'), '确认新流程');
+    type(document.querySelector('[aria-label="待办日期"]'), '2026-12-20');
+    button(document.querySelector('.sheet'), '保存').click();
+    await waitFor(() => !document.querySelector('.sheet'));
+    equal(repo.todosOfThread(c.id)[0].title, '确认新流程');
+    equal(repo.todosOfThread(c.id)[0].due_date, '2026-12-20');
+    button(document, '退出编辑').click();
+    assert(!document.querySelector('button.work-todo__text, .work-add'));
+    assert(document.querySelector('.detail-editor').hidden);
+    assert(document.querySelector('.work-lane').textContent.includes('确认新流程'));
+    assert(!button(document, '记进展'));
+  });
+  await test('待办记录平时可勾选，编辑态可删除待办', async () => {
+    const t = await thread('独立事项'); await repo.addTodo(t.id, '原待办'); await repo.addTodo(t.id, '另一项待办');
+    mount(await detail({ params: [String(t.id), 'todos'] }));
+    assert(document.querySelector('.todo__box'));
+    assert(document.querySelector('span.todo__text'));
+    button(document, '编辑事项').click();
+    button(document, '原待办').click(); button(document.querySelector('.sheet'), '删除待办').click();
+    button([...document.querySelectorAll('.sheet')].at(-1), '删除').click();
+    await waitFor(() => document.querySelectorAll('.todo').length === 1);
+    equal(repo.todosOfThread(t.id).map((todo) => todo.title), ['另一项待办']);
+    button(document, '退出编辑').click(); document.querySelector('.todo__box').click();
+    await waitFor(() => document.querySelector('.todo__box').getAttribute('aria-checked') === 'true');
+    equal(repo.getThread(t.id).done_todos, 1);
+  });
+  await test('待办勾选失败恢复可操作状态，重试后才显示完成', async () => {
+    const t = await thread(); await repo.addTodo(t.id, '需要保存的勾选');
+    mount(await detail({ params: [String(t.id)] }));
+    const checkbox = document.querySelector('.todo__box'); const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) { if (this.name === 'todos') throw new DOMException('quota', 'QuotaExceededError'); return original.apply(this, args); };
+    try {
+      checkbox.click(); await waitFor(() => !checkbox.disabled);
+      equal(checkbox.getAttribute('aria-checked'), 'false'); equal(repo.getThread(t.id).done_todos, 0);
+    } finally { IDBObjectStore.prototype.put = original; }
+    checkbox.click(); await waitFor(() => document.querySelector('.todo__box').getAttribute('aria-checked') === 'true');
+    equal(repo.getThread(t.id).done_todos, 1);
+  });
+  await test('历史默认可看图，编辑入口只在编辑模式出现且能保存修改', async () => {
+    const t = await thread();
+    const blob = new Blob([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l6kAAAAASUVORK5CYII='), (c) => c.charCodeAt(0))], { type: 'image/png' });
+    await repo.recordEntry({ content: '原始消息', threadIds: [t.id], attachments: [{ name: '预览.png', blob }] });
+    mount(await detail({ params: [String(t.id), 'records'] }));
+    assert(!document.querySelector('.tl-item__edit'));
+    document.querySelector('.att__preview').click(); assert(document.querySelector('.sheet img')); closeSheets();
+    button(document, '编辑事项').click(); assert(document.querySelector('.att__preview'));
+    button(document, '编辑记录').click();
+    button(document.querySelector('.sheet'), '移除').click();
+    equal(repo.entriesOfThread(t.id)[0].attachments.length, 1);
+    type(document.querySelector('.sheet textarea'), '更新后的消息');
+    button(document.querySelector('.sheet'), '保存').click();
+    await waitFor(() => document.querySelector('.tl-item__body')?.textContent === '更新后的消息');
+    button(document, '退出编辑').click();
+    assert(!document.querySelector('.tl-item__edit, .att__preview')); equal(repo.entriesOfThread(t.id)[0].content, '更新后的消息');
+  });
+  await test('首页每件事只有一个打开入口，顶栏直达与批量新建可用', async () => {
+    const p = await thread('项目');
+    const a = await repo.createThread({ title: '内部流程分支', parent_id: p.id, due_date: '2020-01-01' });
+    const b = await repo.createThread({ title: '内部物料分支', parent_id: p.id, due_date: '2020-01-02' });
+    await repo.addTodo(a.id, '内部流程待办');
+    const done = await repo.addTodo(b.id, '内部物料待办'); await repo.updateTodo(done.id, { done: true });
+    await repo.recordEntry({ content: '尚未归类' }); mount(await home());
+    equal([...document.querySelectorAll('.project .project__title')].map((b) => b.textContent), ['项目']);
+    equal([...document.querySelectorAll('.project button')].map((b) => b.textContent), ['项目']);
+    assert(!document.getElementById('app').textContent.includes('内部'));
+    equal(document.querySelectorAll('.work-map').length, 0);
+    equal(document.querySelector('.project .task-meter').dataset.total, '2');
+    equal(document.querySelector('.project .task-meter').dataset.done, '1');
+    equal([...document.querySelectorAll('.project .work-due')].map((node) => node.textContent), ['已逾期']);
+    assert(!document.querySelector('.attention-strip__item'));
+    const nav = document.querySelector('.topbar nav');
+    equal([...nav.querySelectorAll('a')].map((a) => a.hash), ['#/search', '#/inbox']);
+    equal(nav.querySelector('[href="#/inbox"]').getAttribute('aria-label'), '收件箱，1 条待归类');
+    button(document, '新建事项').click(); button(document.querySelector('.sheet'), '一次建多件').click();
+    type(document.querySelector('.sheet textarea'), '1. 新项目甲\n2．新项目乙\n项目\n新项目甲');
+    assert(document.querySelector('.sheet [role="status"]').textContent.includes('将新建 2 条，跳过 2 条重名'));
+    button(document.querySelector('.sheet'), '建立').click();
+    await waitFor(() => !document.querySelector('.sheet'));
+    equal(document.querySelectorAll('.project').length, 3); equal(repo.listThreads().length, 3);
+  });
+  await test('新建事项中文选字不误提交，失败保留输入并可重试', async () => {
+    mount(await home()); button(document, '新建事项').click();
+    const input = document.querySelector('[aria-label="事项名称"]'); type(input, '待建立的事项');
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }));
+    equal(repo.listThreads().length, 0); assert(document.querySelector('.sheet'));
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) { if (this.name === 'threads') throw new DOMException('quota', 'QuotaExceededError'); return original.apply(this, args); };
+    try {
+      button(document.querySelector('.sheet'), '建立').click();
+      await waitFor(() => !!document.querySelector('.sheet .form-error').textContent);
+      equal(input.value, '待建立的事项'); equal(repo.listThreads().length, 0);
+    } finally { IDBObjectStore.prototype.put = original; }
+    button(document.querySelector('.sheet'), '建立').click(); await waitFor(() => !document.querySelector('.sheet'));
+    equal(repo.listThreads().map((t) => t.title), ['待建立的事项']); assert(document.querySelector('.project.is-fresh'));
+  });
+  await test('未选归属不能提交，取消待新建的归类不留空事项', async () => {
+    const entry = await repo.recordEntry({ content: '待归类记录' });
+    mount(await inbox());
+    document.querySelector('.inbox-text').click();
+    assert(!document.querySelector('.sheet'));
+    button(document, '批量处理').click();
+    document.querySelector('.inbox-text').click();
+    equal(document.querySelector('.thread--inbox [role="checkbox"]').getAttribute('aria-checked'), 'false');
+    document.querySelector('.thread--inbox [role="checkbox"]').click();
+    equal(document.querySelector('.thread--inbox [role="checkbox"]').getAttribute('aria-checked'), 'true');
+    button(document, '退出选择').click();
+    async function propose() {
+      button(document, '归类').click();
+      const sheet = document.querySelector('.sheet');
+      assert(sheet.querySelector('.btn--primary').disabled);
+      type(sheet.querySelector('input'), '新归属');
+      await waitFor(() => !!button(sheet, '新建事线「新归属」'));
+      button(sheet, '新建事线「新归属」').click();
+      assert(sheet.textContent.includes('确认后新建'));
+      equal(repo.listThreads().length, 0);
+      return sheet;
+    }
+    button(await propose(), '取消').click();
+    equal(repo.listThreads().length, 0); equal(repo.inboxCount(), 1);
+    button(await propose(), '新建并归类（1）').click();
+    await waitFor(() => repo.inboxCount() === 0);
+    equal(repo.entriesOfThread(repo.listThreads()[0].id)[0].id, entry.id);
+  });
+  await test('收件箱从部分勾选切换到全选，可取消全选并一次归类', async () => {
+    const t = await thread('本周安排');
+    const note = await repo.recordEntry({ content: '确定时间了' });
+    const file = await repo.recordEntry({ attachments: [{ name: '日程.txt', blob: new Blob(['日程']) }] });
+    mount(await inbox());
+    const app = document.getElementById('app');
+    const checks = () => [...app.querySelectorAll('.thread--inbox [role="checkbox"]')];
+    const selectedCount = () => app.querySelector('.batch-actions [role="status"]').textContent;
+    button(app, '批量处理').click();
+    equal(document.activeElement, button(app, '全选'));
+    checks()[0].click();
+    equal(selectedCount(), '已选 1 条');
+    button(app, '全选').click();
+    equal(selectedCount(), '已选 2 条');
+    assert(checks().every((check) => check.getAttribute('aria-checked') === 'true'));
+    button(app, '取消全选').click();
+    assert(button(app, '归类所选').disabled && button(app, '删除所选').disabled);
+    assert(checks().every((check) => check.getAttribute('aria-checked') === 'false'));
+    button(app, '全选').click();
+    button(app, '归类所选').click();
+    const dialog = document.querySelector('.sheet');
+    button(dialog, '本周安排').click();
+    button(dialog, '归到 1 条事线').click();
+    await waitFor(() => !!app.querySelector('.empty__title'));
+    equal(repo.entriesOfThread(t.id).map((entry) => entry.id), [file.id, note.id]);
+    equal(repo.entriesOfThread(t.id)[0].attachments[0].file_name, '日程.txt');
+  });
+  await test('收件箱全选只确认一次，可取消；批量删除正文和附件一起提交', async () => {
+    const t = await thread('已有归属');
+    const keep = await repo.recordEntry({ content: '已归类记录', threadIds: [t.id] });
+    await repo.recordEntry({ content: '待处理消息' });
+    await repo.recordEntry({ attachments: [{ name: '待处理附件.txt', blob: new Blob(['附件']) }] });
+    mount(await inbox());
+    const app = document.getElementById('app');
+    button(app, '批量处理').click();
+    button(app, '全选').click();
+    const askToDelete = () => {
+      button(app, '删除所选').click();
+      const dialog = document.querySelector('.sheet');
+      assert(dialog.textContent.includes('删除所选的 2 条记录？'));
+      return dialog;
+    };
+    button(askToDelete(), '取消').click();
+    equal(repo.inboxCount(), 2);
+    assert(button(app, '取消全选').isConnected);
+
+    const dialog = askToDelete();
+    const original = IDBObjectStore.prototype.delete;
+    IDBObjectStore.prototype.delete = function (...args) {
+      if (this.name === 'attachments') throw new DOMException('模拟附件删除失败', 'UnknownError');
+      return original.apply(this, args);
+    };
+    try {
+      button(dialog, '删除').click();
+      await waitFor(() => dialog.querySelector('.form-error').textContent.includes('模拟附件删除失败'));
+      equal((await db.getAll('entries')).length, 3);
+      equal((await db.getAll('attachments')).length, 1);
+    } finally { IDBObjectStore.prototype.delete = original; }
+    button(dialog, '删除').click();
+    await waitFor(() => !!app.querySelector('.empty__title'));
+    equal((await db.getAll('entries')).map((entry) => entry.id), [keep.id]);
+    equal((await db.getAll('attachments')).length, 0);
+  });
+  await test('清空确认只有在口令正确时可用，取消后数据保留', async () => {
+    await thread('要保留的数据'); mount(await settings());
+    button(document, '清空').click();
+    const sheet = document.querySelector('.sheet');
+    const confirm = button(sheet, '确认清空');
+    assert(confirm.disabled);
+    type(sheet.querySelector('input'), '取消'); assert(confirm.disabled);
+    type(sheet.querySelector('input'), '清空'); assert(!confirm.disabled);
+    button(sheet, '取消').click(); equal(repo.listThreads().length, 1);
+  });
+  await test('连续操作时旧成功提示不遮挡弹窗，当前反馈留在弹窗内', async () => {
+    toast('较早的操作');
+    const dismiss = toast('刚刚保存成功');
+    equal([...document.querySelectorAll('.toast-wrap .toast')].map((node) => node.textContent), ['刚刚保存成功']);
+    const dialog = sheet({ title: '修改待办日期' });
+    assert(!document.querySelector('.toast-wrap').getClientRects().length);
+    const clearError = toast('请选择有效日期');
+    assert(dialog.panel.querySelector('[role="status"]').textContent.includes('请选择有效日期'));
+    dialog.close(); clearError(); dismiss();
+  });
+  await test('提醒接续、编辑定位和搜索返回都保留当前目标', async () => {
+    const p = await thread('活动事项');
+    const c = await repo.createThread({ title: '活动分支', parent_id: p.id, status: 'waiting' });
+    const other = await repo.createThread({ title: '下一路', parent_id: p.id });
+    const todo = await repo.addTodo(c.id, '逾期的测试待办', '2020-01-01');
+    const remaining = await repo.addTodo(c.id, '同组下一项');
+    const second = await repo.addTodo(other.id, '第二条提醒', '2020-02-01');
+    const entry = await repo.recordEntry({ content: '测试附件所在记录', threadIds: [c.id], attachments: [{ name: '定位样例.txt', blob: new Blob(['样例'], { type: 'text/plain' }) }] });
+    const file = repo.entriesOfThread(c.id)[0].attachments[0];
+    const freshEntry = await repo.recordEntry({ content: '签到检查', threadIds: [other.id] });
+    const inboxEntry = await repo.recordEntry({ content: '待归类联络' });
+    history.replaceState(null, '', '#/');
+    const app = document.getElementById('app');
+    await start(app);
+    button(document, p.title).click();
+    await waitFor(() => document.querySelector('.work-todo.is-located')?.dataset.todoId === String(todo.id));
+    equal(document.activeElement.getAttribute('aria-label'), todo.title);
+    button(document, '编辑事项').click();
+    assert(document.activeElement.matches('button.work-todo__text'));
+    equal(document.activeElement.closest('[data-todo-id]').dataset.todoId, String(todo.id));
+    button(document, '退出编辑').click();
+    equal(document.activeElement.getAttribute('aria-label'), todo.title);
+    document.activeElement.click();
+    await waitFor(() => document.activeElement?.getAttribute('aria-label') === remaining.title);
+    equal(getComputedStyle(document.activeElement.closest('.work-todo')).boxShadow, 'none');
+    assert(!document.querySelector(`[data-todo-id="${todo.id}"]`));
+    button(document, '下一条提醒').click();
+    await waitFor(() => document.activeElement?.getAttribute('aria-label') === second.title);
+    document.activeElement.click();
+    const group = () => document.querySelector(`.work-lane[data-thread-id="${other.id}"] .work-completed`);
+    await waitFor(() => document.activeElement === group()?.querySelector('summary'));
+    assert(!group().open);
+    history.back(); await waitFor(() => !!document.querySelector('.home-page'));
+    equal(document.activeElement.dataset.navKey, `project:${p.id}`);
+    const filter = document.querySelector('.home-filter');
+    filter.value = 'waiting'; filter.dispatchEvent(new Event('change'));
+    button(document, '活动事项').click();
+    await waitFor(() => !!document.querySelector('.detail-page'));
+    button(document, '编辑事项').click();
+    document.querySelector('.work-lane__link').click();
+    await waitFor(() => document.querySelector('.detail-page h1')?.textContent === c.title);
+    equal(document.querySelector('.detail-page').dataset.editing, 'true');
+    equal(document.querySelector('.thread-head__scope').textContent, `主事项 · ${p.title}`);
+    assert(button(document, '移出主事项') && button(document, '删除子事线'));
+    assert(!document.querySelector('.thread-head button, .thread-head a'));
+    document.querySelector('[data-nav-key="view:records"]').click();
+    await waitFor(() => document.querySelector(`.tl-item[data-entry-id="${entry.id}"]`));
+    button(document.querySelector('.topbar'), '返回').click();
+    await waitFor(() => !!document.querySelector('.work-map'));
+    equal(document.querySelector('.detail-page').dataset.editing, 'true');
+    equal(document.activeElement.dataset.navKey, `branch:${c.id}`);
+    button(document, '退出编辑').click();
+    history.back(); await waitFor(() => document.querySelector('.home-filter')?.value === 'waiting');
+    equal(document.activeElement.dataset.navKey, `project:${p.id}`);
+    document.querySelector('.topbar a[href="#/search"]').click();
+    await waitFor(() => !!document.querySelector('input[type="search"]'));
+    type(document.querySelector('input[type="search"]'), '定位样例');
+    await waitFor(() => !!document.querySelector('.search-hit__file'));
+    document.querySelector(`[data-nav-key="entry:${entry.id}"]`).click();
+    await waitFor(() => document.querySelector('.att.is-located')?.dataset.attachmentId === String(file.id));
+    equal(document.activeElement.getAttribute('download'), '定位样例.txt');
+    button(document.querySelector('.topbar'), '返回').click();
+    await waitFor(() => document.querySelector('input[type="search"]')?.value === '定位样例');
+    equal(document.activeElement.dataset.navKey, `entry:${entry.id}`);
+    assert(document.activeElement.textContent.includes('刚查看'));
+    const input = document.querySelector('input[type="search"]');
+    input.dispatchEvent(new CompositionEvent('compositionstart'));
+    type(input, '签到'); assert(document.querySelector('.search-results').inert);
+    input.dispatchEvent(new CompositionEvent('compositionend'));
+    assert(!document.querySelector('.search-results').inert);
+    const result = document.querySelector('.search-result');
+    equal(result.dataset.navKey, `entry:${freshEntry.id}`);
+    equal(result.querySelector('mark').textContent, '签到');
+    result.click();
+    await waitFor(() => document.querySelector('.tl-item.is-located')?.dataset.entryId === String(freshEntry.id));
+    history.back(); await waitFor(() => document.querySelector('input[type="search"]')?.value === '签到');
+    equal(document.activeElement.dataset.navKey, `entry:${freshEntry.id}`);
+    type(document.querySelector('input[type="search"]'), '无结果测试词');
+    equal([...document.querySelectorAll('.search-results button')].map((node) => node.textContent), ['去收件箱看看（1 条待归类）']);
+    type(document.querySelector('input[type="search"]'), '待归类联络');
+    document.querySelector(`[data-nav-key="entry:${inboxEntry.id}"]`).click();
+    await waitFor(() => document.activeElement.matches('.inbox-classify'));
+    equal(document.activeElement.closest('[data-entry-id]').dataset.entryId, String(inboxEntry.id));
+    history.back(); await waitFor(() => document.querySelector('input[type="search"]')?.value === '待归类联络');
+    history.back(); await waitFor(() => document.querySelector('.home-filter')?.value === 'waiting');
+    equal(document.activeElement.hash, '#/search');
+  });
+  closeSheets();
+  const failed = results.filter((r) => !r.pass);
+  document.getElementById('summary').textContent = `${results.length - failed.length} / ${results.length} 通过${failed.length ? `，${failed.length} 项失败` : '，全部通过'}`;
+  document.getElementById('summary').dataset.status = failed.length ? 'failed' : 'passed';
+  document.getElementById('app').replaceChildren();
+  document.getElementById('layer').replaceChildren();
+  const output = document.createElement('pre'); output.id = 'test-results'; output.hidden = true; output.textContent = JSON.stringify(results); document.body.appendChild(output);
+}
+run().catch((error) => { document.getElementById('summary').textContent = error.stack; });

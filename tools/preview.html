@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>事线 · 尺寸预览</title>
+<style>
+body{margin:0;background:#e2e5df;color:#28332b;font:14px system-ui}header{display:flex;gap:12px;align-items:center;background:#fafaf6;padding:10px 14px;border-bottom:1px solid #c6c9bf;width:max-content;min-width:calc(100% - 28px)}select{font:inherit;padding:4px}iframe{display:block;border:0;width:375px;height:812px;background:#eff0ec;margin:12px}
+</style>
+<header><label>屏宽 <select id="width" aria-label="屏宽"><option>320</option><option selected>375</option><option>390</option><option>768</option><option>1280</option></select></label><label>页面 <select id="page" aria-label="页面"><option value="/">首页</option><option value="/thread/1" selected>详情示例</option><option value="/inbox">收件箱</option><option value="/search">搜索</option><option value="/settings">设置</option></select></label></header>
+<iframe id="preview" title="事线预览" src="../index.html#/thread/1"></iframe>
+<script>
+const frame=document.getElementById('preview');
+document.getElementById('width').addEventListener('change',e=>{frame.style.width=`${e.target.value}px`;frame.style.height=Number(e.target.value)>=768?'900px':'812px';});
+document.getElementById('page').addEventListener('change',e=>{frame.src=`../index.html#${e.target.value}`;});
+</script></html>

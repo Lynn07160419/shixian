@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#EFF0EC">
+  <title>登录 · 事线</title>
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/src/styles/base.css">
+  <link rel="stylesheet" href="/src/styles/access.css">
+</head>
+<body>
+  <main class="access-page">
+    <h1>事线</h1>
+    <p class="access-note">登录后，在手机和电脑接着记。</p>
+    <form id="sign-in" action="/api/shixian/session" method="post">
+      <div class="access-field">
+        <label for="username">账号</label>
+        <input id="username" name="username" type="text" required autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="96">
+      </div>
+      <div class="access-field">
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" required autocomplete="current-password" maxlength="256">
+      </div>
+      <p class="access-error" id="sign-in-error" role="alert" hidden></p>
+      <button class="access-action" type="submit">登录</button>
+    </form>
+  </main>
+  <script type="module" src="/src/sign-in.js"></script>
+</body>
+</html>

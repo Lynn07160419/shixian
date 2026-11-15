@@ -1,0 +1,19 @@
+{
+  "name": "事线",
+  "short_name": "事线",
+  "description": "把零散消息记到对应的事上，随时回看这件事的来龙去脉。",
+  "start_url": "./index.html#/",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#EFF0EC",
+  "theme_color": "#EFF0EC",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+[Unit]
+Description=Shixian private sync service
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=shixian-sync
+StateDirectoryMode=0700
+LoadCredential=account:/etc/shixian-sync/account.json
+ExecStart=/usr/bin/python3 /opt/shixian-sync/sync_server.py --origin https://39.96.206.228:8443 --port 8799
+Restart=on-failure
+RestartSec=2
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
