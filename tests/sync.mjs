@@ -199,4 +199,65 @@ test('shared sync applies changes across two devices on an existing database', {
     assert.deepEqual(await (await request(snapshotUrl)).json(), before);
     assert.equal((await nativeFetch(origin + snapshotUrl + '?since=47')).status, 401);
   });
+
+  await t.test('commit notifications deliver the latest readable revision and catch up after reconnect', async () => {
+    const eventsUrl = '/api/shixian/events';
+    assert.equal((await nativeFetch(origin + eventsUrl)).status, 401);
+
+    async function connectEvents() {
+      const abort = new AbortController();
+      const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(4000)]);
+      const response = await request(eventsUrl, { signal });
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type'), /^text\/event-stream/);
+      assert.equal(response.headers.get('x-accel-buffering'), 'no');
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      return {
+        close: () => abort.abort(),
+        async nextRevision() {
+          while (true) {
+            const separator = buffer.indexOf('\n\n');
+            if (separator !== -1) {
+              const event = buffer.slice(0, separator);
+              buffer = buffer.slice(separator + 2);
+              if (event.startsWith('data: ')) return Number(event.slice(6));
+            } else {
+              const { value, done } = await reader.read();
+              assert.ok(!done, 'Event stream ended before announcing a revision');
+              buffer += decoder.decode(value, { stream: true });
+            }
+          }
+        },
+      };
+    }
+
+    await phone.load();
+    const before = phone.revision();
+    const connected = await connectEvents();
+    try {
+      assert.equal(await connected.nextRevision(), before);
+      const delivered = connected.nextRevision().then(async (revision) => {
+        await phone.load();
+        assert.equal(phone.revision(), revision);
+        assert.ok(phone.todosOfThread(null).some(({ title }) => title === '收到保存通知'));
+        return revision;
+      });
+      const [, revision] = await Promise.all([desktop.addTodo(null, '收到保存通知'), delivered]);
+      assert.equal(revision, before + 1);
+    } finally {
+      connected.close();
+    }
+
+    await desktop.addTodo(null, '重连后收到更新');
+    const reconnected = await connectEvents();
+    try {
+      assert.equal(await reconnected.nextRevision(), desktop.revision());
+      await phone.load();
+      assert.ok(phone.todosOfThread(null).some(({ title }) => title === '重连后收到更新'));
+    } finally {
+      reconnected.close();
+    }
+  });
 });

@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+from threading import Condition
 import time
 from urllib.parse import parse_qs, urlsplit
 
@@ -23,6 +24,7 @@ COOKIE = "__Secure-shixianSession"
 SESSION_SECONDS = 30 * 24 * 60 * 60
 MAX_SNAPSHOT = 64 * 1024 * 1024
 CHANGE_HISTORY = 2048
+EVENT_HEARTBEAT_SECONDS = 15
 TABLES = ("threads", "entries", "links", "todos", "attachments")
 ID_TABLES = ("threads", "entries", "todos", "attachments")
 
@@ -206,6 +208,7 @@ def collect_changes(snapshot, journal):
 class Store:
     def __init__(self, path):
         self.path = path
+        self.revision_changed = Condition()
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
@@ -229,6 +232,7 @@ class Store:
             """)
             empty = {"app": "shixian", "version": 2, "sequences": {}, **{table: [] for table in TABLES}}
             db.execute("INSERT OR IGNORE INTO snapshot VALUES (1, 0, ?)", (json.dumps(empty),))
+            self.latest_revision, = db.execute("SELECT revision FROM snapshot WHERE id = 1").fetchone()
 
     @contextmanager
     def connect(self):
@@ -250,6 +254,11 @@ class Store:
     def close_session(self, digest):
         with self.connect() as db:
             db.execute("DELETE FROM sessions WHERE digest = ?", (digest,))
+
+    def wait_for_revision(self, previous):
+        with self.revision_changed:
+            self.revision_changed.wait_for(lambda: self.latest_revision != previous, timeout=EVENT_HEARTBEAT_SECONDS)
+            return self.latest_revision
 
     def read(self, etag, since):
         # A poll that finds no changes does not read or return the records and attachments.
@@ -298,6 +307,11 @@ class Store:
             db.execute("INSERT INTO saved_requests VALUES (?, ?)", (request_id, revision))
             if revision % 256 == 0:
                 db.execute("DELETE FROM saved_requests WHERE revision < ?", (revision - 2000,))
+        # Notify only after SQLite commits. Concurrent writers can finish notifying out of order.
+        with self.revision_changed:
+            if revision > self.latest_revision:
+                self.latest_revision = revision
+                self.revision_changed.notify_all()
         return revision
 
 
@@ -358,6 +372,26 @@ class Handler(BaseHTTPRequestHandler):
             raise RequestError(401, "sign_in")
         return digest
 
+    def stream_revisions(self, digest):
+        store = self.server.store
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "private, no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        self.wfile.write(b"retry: 1000\n\n")
+        revision = None
+        while True:
+            revision = store.wait_for_revision(revision)
+            try:
+                if not store.session(digest):
+                    return
+            except sqlite3.Error:
+                self.log_error("could not recheck event stream session")
+                return
+            self.wfile.write(f"data: {revision}\n\n".encode("ascii"))
+            self.wfile.flush()
+
     def login(self):
         credentials = self.json_body(2048)
         username, password = credentials.get("username"), credentials.get("password")
@@ -394,6 +428,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(204)
             else:
                 raise RequestError(405, "method")
+            return
+        if path == API + "events":
+            if self.command != "GET":
+                raise RequestError(405, "method")
+            self.stream_revisions(self.require_session())
             return
         if path != API + "snapshot":
             raise RequestError(404, "not_found")

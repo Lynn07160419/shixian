@@ -52,6 +52,45 @@ export async function signOut() {
   window.location.replace('/login/');
 }
 
+export function watchSharedRevisions(onRevision, onUnavailable) {
+  let stream = null;
+  let retry = null;
+
+  function stop() {
+    stream?.close();
+    stream = null;
+    clearTimeout(retry);
+    retry = null;
+  }
+
+  function connect() {
+    if (stream || retry !== null || document.visibilityState !== 'visible') return;
+    const events = new EventSource(api + 'events');
+    stream = events;
+    events.onmessage = ({ data }) => {
+      const revision = Number(data);
+      if (data !== '' && Number.isSafeInteger(revision) && revision >= 0) onRevision(revision);
+    };
+    events.onerror = () => {
+      if (stream !== events || events.readyState !== EventSource.CLOSED) return;
+      stop();
+      onUnavailable();
+      retry = setTimeout(() => {
+        retry = null;
+        connect();
+      }, 2500);
+    };
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') connect();
+    else stop();
+  });
+  window.addEventListener('pageshow', connect);
+  window.addEventListener('pagehide', stop);
+  connect();
+}
+
 export async function readSharedSnapshot(previous) {
   const since = previous?.revision;
   const resource = since == null ? 'snapshot' : `snapshot?since=${since}`;

@@ -5,7 +5,7 @@ import * as router from './router.js';
 import { syncTopbar } from './components/topbar.js';
 import { toast } from './ui.js';
 import { hasPendingFiles } from './drafts.js';
-import { sharedMode, SignInRequired, openSignIn } from './sync.js';
+import { sharedMode, SignInRequired, openSignIn, watchSharedRevisions } from './sync.js';
 
 const app = document.getElementById('app');
 
@@ -35,36 +35,7 @@ async function boot() {
 
   window.addEventListener('scroll', syncTopbar, { passive: true });
 
-  // 切回来时静默重新读一遍：另一个标签页改过数据也不至于看到旧内容
-  const canRefresh = () => document.visibilityState === 'visible'
-    && !document.querySelector('[data-dirty="true"], .sheet, [data-editing="true"], .project-list--selecting, .inbox-list--selecting')
-    && !document.activeElement?.closest('input, textarea, .choice-menu');
-  let refreshing = false;
-  let needsRefresh = false;
-  const refreshExternal = async () => {
-    if (refreshing || !canRefresh()) return;
-    refreshing = true;
-    try {
-      const before = repo.revision();
-      await repo.load();
-      needsRefresh ||= repo.revision() !== before;
-      if (needsRefresh && canRefresh()) {
-        needsRefresh = false;
-        await router.refresh();
-      }
-    } catch (err) {
-      if (err instanceof SignInRequired && canRefresh()) openSignIn();
-    } finally {
-      refreshing = false;
-    }
-  };
-  document.addEventListener('visibilitychange', refreshExternal);
-  window.addEventListener('focus', refreshExternal);
-  repo.onExternalChange(refreshExternal);
-  if (sharedMode) {
-    window.addEventListener('online', refreshExternal);
-    window.setInterval(refreshExternal, 5000);
-  }
+  watchExternalChanges();
 
   window.addEventListener('error', (e) => {
     console.error(e.error || e.message);
@@ -77,6 +48,61 @@ async function boot() {
   window.addEventListener('beforeunload', (event) => {
     if (hasPendingFiles()) { event.preventDefault(); event.returnValue = ''; }
   });
+}
+
+function watchExternalChanges() {
+  const canRefresh = () => document.visibilityState === 'visible'
+    && !document.querySelector('[data-dirty="true"], .sheet, [data-editing="true"], .project-list--selecting, .inbox-list--selecting')
+    && !document.activeElement?.closest('input, textarea, .choice-menu');
+  let refreshing = false;
+  let pending = false;
+  let needsRefresh = false;
+
+  async function refreshExternal() {
+    if (refreshing || (!pending && !needsRefresh) || !canRefresh()) return;
+    refreshing = true;
+    try {
+      while ((pending || needsRefresh) && canRefresh()) {
+        if (pending) {
+          pending = false;
+          const before = repo.revision();
+          await repo.load();
+          needsRefresh ||= repo.revision() !== before;
+        }
+        if (needsRefresh && canRefresh()) {
+          needsRefresh = false;
+          await router.refresh();
+        }
+      }
+    } catch (err) {
+      if (err instanceof SignInRequired && canRefresh()) openSignIn();
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  function queueRefresh() {
+    pending = true;
+    refreshExternal();
+  }
+
+  document.addEventListener('visibilitychange', queueRefresh);
+  window.addEventListener('focus', queueRefresh);
+  repo.onExternalChange(queueRefresh);
+  if (!sharedMode) return;
+
+  // 不丢弃编辑期间收到的通知。草稿、弹窗或输入焦点解除后再刷新。
+  const observer = new MutationObserver(refreshExternal);
+  observer.observe(document.body, {
+    subtree: true, childList: true, attributeFilter: ['class', 'data-dirty', 'data-editing'],
+  });
+  document.addEventListener('focusout', () => {
+    if (pending || needsRefresh) setTimeout(refreshExternal, 0);
+  });
+  window.addEventListener('online', queueRefresh);
+  watchSharedRevisions((revision) => {
+    if (revision !== repo.revision()) queueRefresh();
+  }, queueRefresh);
 }
 
 function showFatal(err) {
