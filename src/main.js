@@ -53,7 +53,8 @@ async function boot() {
 function watchExternalChanges() {
   const canRefresh = () => document.visibilityState === 'visible'
     && !document.querySelector('[data-dirty="true"], .sheet, [data-editing="true"], .project-list--selecting, .inbox-list--selecting')
-    && !document.activeElement?.closest('input, textarea, .choice-menu');
+    && !document.querySelector('.work-status--picker[aria-busy="true"], .work-status--picker[aria-expanded="true"]')
+    && !document.activeElement?.closest('input, textarea, .choice-menu:not(.work-status-menu)');
   let refreshing = false;
   let pending = false;
   let needsRefresh = false;
@@ -94,7 +95,7 @@ function watchExternalChanges() {
   // 不丢弃编辑期间收到的通知。草稿、弹窗或输入焦点解除后再刷新。
   const observer = new MutationObserver(refreshExternal);
   observer.observe(document.body, {
-    subtree: true, childList: true, attributeFilter: ['class', 'data-dirty', 'data-editing'],
+    subtree: true, childList: true, attributeFilter: ['class', 'data-dirty', 'data-editing', 'aria-busy', 'aria-expanded'],
   });
   document.addEventListener('focusout', () => {
     if (pending || needsRefresh) setTimeout(refreshExternal, 0);

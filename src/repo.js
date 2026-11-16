@@ -386,7 +386,13 @@ function threadPatch(row, patch) {
   return next;
 }
 export async function updateThread(id, patch) {
-  await mutate((data) => replaceRow(data, 'threads', threadPatch(requireRow(data, 'threads', id), patch)));
+  await mutate((data) => {
+    const row = requireRow(data, 'threads', id);
+    if ('status' in patch && data.threads.some((thread) => thread.parent_id === row.id)) {
+      throw new Error('主事项状态由子事线汇总，请切换子事线的状态。');
+    }
+    return replaceRow(data, 'threads', threadPatch(row, patch));
+  });
   return getThread(id);
 }
 export function completeThread(id) {

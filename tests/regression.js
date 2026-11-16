@@ -511,6 +511,49 @@ async function run() {
     assert(document.querySelector('.project').textContent.includes('有工作在等回复'));
     assert(!document.getElementById('app').textContent.includes('等待材料'));
   });
+  await test('在进展记录页切换子事线状态，保存失败保留状态和草稿', async () => {
+    const parent = await thread('主事项');
+    const child = await repo.createThread({ title: '票数统计', parent_id: parent.id });
+    await repo.recordEntry({ content: '已收集两组票数', threadIds: [child.id] });
+    mount(await detail({ params: [String(child.id), 'records'] }));
+    const status = () => document.querySelector('.thread-head button.work-status--picker');
+    const draft = () => document.querySelector('.compose--detail textarea');
+    const trigger = status();
+    equal(trigger.textContent, '推进中');
+    equal([...menuFor(trigger).querySelectorAll('[role="menuitemradio"]')].map((option) => option.textContent),
+      ['推进中', '等回复', '已完结']);
+    type(draft(), '待补的票数');
+
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'threads') throw new DOMException('quota', 'QuotaExceededError');
+      return original.apply(this, args);
+    };
+    try {
+      chooseMenuOption(trigger, 'waiting');
+      equal(trigger.textContent, '推进中');
+      await waitFor(() => !trigger.hasAttribute('aria-busy'));
+      equal(repo.getThread(child.id).status, 'active');
+      equal(status().textContent, '推进中');
+      equal(draft().value, '待补的票数');
+      assert([...document.querySelectorAll('.toast')].some((notice) => notice.textContent.includes('空间不足')));
+    } finally { IDBObjectStore.prototype.put = original; }
+
+    chooseMenuOption(status(), 'waiting');
+    await waitFor(() => status()?.textContent === '等回复');
+    equal(repo.getThread(parent.id).status, 'waiting');
+    equal(draft().value, '待补的票数');
+    equal(document.querySelector('.detail-tabs [aria-pressed="true"]').textContent, '进展记录');
+    assert(document.activeElement === status());
+    assert(document.querySelector('.thread-head__meta').textContent.includes('今天开始等'));
+    assert(document.querySelector('.tl-item').textContent.includes('已收集两组票数'));
+
+    await rejects(() => repo.updateThread(parent.id, { status: 'done' }), '子事线汇总');
+    destroyDetail();
+    mount(await detail({ params: [String(parent.id)] }));
+    assert(!status());
+    equal(document.querySelector('.thread-head .work-status').textContent, '等回复');
+  });
   await test('页内改分支状态保留基本信息草稿，整件完结直接进入确认', async () => {
     const p = await thread('项目'); const c = await repo.createThread({ title: '唯一分支', parent_id: p.id });
     mount(await detail({ params: [String(p.id)] }));

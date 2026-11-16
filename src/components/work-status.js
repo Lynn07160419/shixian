@@ -1,8 +1,37 @@
 import { el } from '../dom.js';
 import * as repo from '../repo.js';
 import { toast } from '../ui.js';
+import { choiceMenu } from './choice-menu.js';
 
 export const STATUS_LABEL = { active: '推进中', waiting: '等回复', done: '已完结' };
+
+export function pickWorkStatus(thread, onChange) {
+  const menu = choiceMenu({
+    label: '切换状态', choices: Object.entries(STATUS_LABEL), value: thread.status, controlled: true,
+    onSelect: async (status) => {
+      const { button } = menu;
+      button.setAttribute('aria-disabled', 'true');
+      button.setAttribute('aria-busy', 'true');
+      try {
+        await repo.updateThread(thread.id, { status });
+        menu.setValue(status);
+        button.dataset.status = status;
+        onChange();
+        toast(`已将「${thread.title}」改为${STATUS_LABEL[status]}`);
+      } catch (error) {
+        toast(error.message || '保存失败，请重试。');
+      } finally {
+        button.removeAttribute('aria-disabled');
+        button.removeAttribute('aria-busy');
+      }
+    },
+  });
+  menu.node.classList.add('work-status-menu');
+  menu.button.classList.add('work-status', 'work-status--picker');
+  menu.button.dataset.status = thread.status;
+  menu.button.prepend(el('span', { class: 'work-status__dot', 'aria-hidden': 'true' }));
+  return menu.node;
+}
 
 export function editWorkStatus(thread, onChange) {
   const group = el('div', {

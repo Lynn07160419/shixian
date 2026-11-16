@@ -8,7 +8,7 @@ export function closeChoiceMenu() {
   closeOpenMenu?.();
 }
 
-export function choiceMenu({ label, choices = [], value, onSelect }) {
+export function choiceMenu({ label, choices = [], value, onSelect, controlled = false }) {
   const menuLabel = el('span', { class: 'choice-menu__label' });
   const menu = el('div', {
     id: `choice-menu-${++nextMenuId}`, class: 'choice-menu__popup', role: 'menu', 'aria-label': label, hidden: true,
@@ -44,14 +44,14 @@ export function choiceMenu({ label, choices = [], value, onSelect }) {
     const option = event.currentTarget;
     close();
     if (option !== selected) {
-      setValue(option.value);
+      if (!controlled) setValue(option.value);
       onSelect(option.value);
     }
     trigger.focus({ preventScroll: true });
   }
 
   function open() {
-    if (trigger.disabled) return;
+    if (trigger.disabled || trigger.getAttribute('aria-disabled') === 'true') return;
     closeChoiceMenu();
     menu.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');

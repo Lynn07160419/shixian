@@ -12,7 +12,7 @@ import { renderTodos, todoProgress } from '../components/todo-list.js';
 import { createBranch } from '../components/branch-list.js';
 import { confirmThreadDeletion } from '../components/thread-delete.js';
 import { renderWorkMap, taskMeter, statusMark } from '../components/work-map.js';
-import { editWorkStatus } from '../components/work-status.js';
+import { editWorkStatus, pickWorkStatus } from '../components/work-status.js';
 import { topbar, bindStickyTopbar } from '../components/topbar.js';
 
 let teardown = null;
@@ -209,7 +209,8 @@ export async function render({ params, query = new URLSearchParams() }) {
       (list?.querySelector('[data-done="false"] button.todo__text, [data-done="false"] button.work-todo__text')
         || list?.querySelector('summary') || tabs.querySelector('[aria-pressed="true"]')).focus({ preventScroll: true });
     } else if (focusStatusId) {
-      (body.querySelector(`[data-edit-status="${focusStatusId}"] [aria-pressed="true"]`) || editButton).focus({ preventScroll: true });
+      (body.querySelector(`[data-edit-status="${focusStatusId}"] [aria-pressed="true"]`)
+        || head.querySelector('.work-status--picker') || editButton).focus({ preventScroll: true });
     } else if (focusEditAction) {
       (editor.querySelector(`[data-edit-action="${focusEditAction}"]`) || editButton).focus({ preventScroll: true });
     } else if (removedBranchId) {
@@ -222,13 +223,17 @@ export async function render({ params, query = new URLSearchParams() }) {
 
   /* ── 头部 ── */
 
+  function afterQuickStatus() {
+    if (page.isConnected) paint({ focusStatusId: head.contains(document.activeElement) ? id : null });
+  }
+
   function header(t) {
     const head = el('div', { class: 'thread-head' });
 
     const parent = repo.parentOf(t.id);
     head.appendChild(el('h1', { class: 'record-title', text: t.title }));
     head.appendChild(el('div', { class: 'thread-head__meta' }, [
-      !editing || t.children.length ? statusMark(t) : null,
+      t.children.length ? statusMark(t) : editing ? null : pickWorkStatus(t, afterQuickStatus),
       !editing ? waitingDuration(t) : null,
       parent ? el('span', { class: 'thread-head__time thread-head__scope', text: `主事项 · ${parent.title}` }) : null,
       t.open_todos + t.done_todos > 0 ? taskMeter(t) : null,
