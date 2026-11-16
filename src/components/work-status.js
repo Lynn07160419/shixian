@@ -7,7 +7,7 @@ export const STATUS_LABEL = { active: '推进中', waiting: '等回复', done: '
 
 export function pickWorkStatus(thread, onChange) {
   const menu = choiceMenu({
-    label: '切换状态', choices: Object.entries(STATUS_LABEL), value: thread.status, controlled: true,
+    label: `切换「${thread.title}」的状态`, choices: Object.entries(STATUS_LABEL), value: thread.status, controlled: true,
     onSelect: async (status) => {
       const { button } = menu;
       button.setAttribute('aria-disabled', 'true');

@@ -5,11 +5,12 @@ import { toast, sheet, focusItem } from '../ui.js';
 import { dueLabel, dueTone, greeting, relative } from '../format.js';
 import * as repo from '../repo.js';
 import { composerCard } from '../components/composer.js';
-import { choiceMenu } from '../components/choice-menu.js';
+import { choiceMenu, closeChoiceMenu } from '../components/choice-menu.js';
 import { bulkNewThreads } from '../components/bulk-new.js';
 import { mergeThreadsDialog } from '../components/merge-threads.js';
 import { confirmThreadsDeletion } from '../components/thread-delete.js';
 import { taskMeter, statusMark } from '../components/work-map.js';
+import { pickWorkStatus } from '../components/work-status.js';
 import { renderTodos } from '../components/todo-list.js';
 import { topbar, homeNav, bindStickyTopbar } from '../components/topbar.js';
 
@@ -127,6 +128,20 @@ export async function render({ query = new URLSearchParams() } = {}) {
       (quickTodos.querySelector('summary') || composer.querySelector('textarea')).focus({ preventScroll: true });
     }
   }
+  function afterStatusChange() {
+    if (!page.isConnected) return;
+    const focus = document.activeElement;
+    const threadId = Number(focus?.closest('.project')?.dataset.threadId);
+    const index = visible.findIndex((thread) => thread.id === threadId);
+    const wasStatus = focus?.closest('.work-status-menu');
+    paintProjects();
+    if (index < 0) return;
+    const row = rows.get(threadId);
+    const adjacent = rows.get(visible[Math.min(index, visible.length - 1)]?.id);
+    const next = (wasStatus && row?.querySelector('.work-status--picker'))
+      || (row || adjacent)?.querySelector('h2 button') || filters.button;
+    focusItem(next, { scroll: 'nearest', mark: false });
+  }
   function paint() {
     nav.updateInboxCount();
     const todos = repo.todosOfThread(null);
@@ -159,6 +174,7 @@ export async function render({ query = new URLSearchParams() } = {}) {
     summaryLine.textContent = visible.length ? summaries[filter] : filter === 'open' && pendingTodos ? `${pendingTodos} 项待办` : '';
     summaryLine.hidden = !summaryLine.textContent;
     toolbar.hidden = list.hidden = !all.length;
+    if (list.querySelector('.work-status--picker[aria-expanded="true"]')) closeChoiceMenu();
     list.replaceChildren();
     rows.clear();
     batchBar.hidden = !selecting || !all.length;
@@ -181,6 +197,7 @@ export async function render({ query = new URLSearchParams() } = {}) {
     for (const thread of visible) {
       const row = project(thread, {
         filter, fresh: thread.id === freshId, reminder: reminders.get(thread.id),
+        onStatusChange: !selecting && !thread.children.length ? afterStatusChange : null,
         onPick: selecting ? () => {
           if (picks.has(thread.id)) picks.delete(thread.id);
           else picks.add(thread.id);
@@ -212,7 +229,7 @@ export async function render({ query = new URLSearchParams() } = {}) {
   return page;
 }
 
-function project(thread, { filter, fresh, reminder, onPick }) {
+function project(thread, { filter, fresh, reminder, onPick, onStatusChange }) {
   const path = reminder ? attentionPath(reminder) : `/thread/${thread.id}`;
   const label = reminder?.reason || dueLabel(thread.due_date);
   const tone = reminder?.tone || dueTone(thread.due_date);
@@ -233,7 +250,7 @@ function project(thread, { filter, fresh, reminder, onPick }) {
         onClick: (event) => go(path, { from: event.currentTarget }),
       })]),
       el('div', { class: 'project__meta' }, [
-        statusMark(thread),
+        onStatusChange ? pickWorkStatus(thread, onStatusChange) : statusMark(thread),
         label ? el('span', { class: 'work-due', id: `project-due-${thread.id}`, dataset: { tone }, text: label }) : null,
         el('span', { text: thread.last_entry ? `${relative(thread.last_activity_at)}有进展` : '还没有进展记录' }),
         filter === 'waiting' && thread.status !== 'waiting' ? el('span', { text: '有工作在等回复' }) : null,

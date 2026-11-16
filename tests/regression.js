@@ -511,6 +511,40 @@ async function run() {
     assert(document.querySelector('.project').textContent.includes('有工作在等回复'));
     assert(!document.getElementById('app').textContent.includes('等待材料'));
   });
+  await test('首页直接切换事项状态，列表和统计跟随当前筛选更新', async () => {
+    const standalone = await thread('订场地');
+    await repo.addTodo(standalone.id, '确认场地费');
+    const parent = await thread('活动');
+    const child = await repo.createThread({ title: '排节目', parent_id: parent.id });
+    mount(await home());
+
+    const row = (id) => document.querySelector(`.project[data-thread-id="${id}"]`);
+    const picker = () => row(standalone.id)?.querySelector('button.work-status--picker');
+    const summary = () => document.querySelector('.overview-hero__sub').textContent;
+    const route = location.hash;
+    assert(!row(parent.id).querySelector('button.work-status--picker'));
+    equal(picker().textContent, '推进中');
+    equal(summary(), '2 件在办 · 1 项待办');
+
+    chooseMenuOption(picker(), 'waiting');
+    await waitFor(() => picker()?.dataset.status === 'waiting' && !picker().hasAttribute('aria-busy'));
+    equal(repo.getThread(standalone.id).status, 'waiting');
+    assert(document.activeElement === picker());
+
+    chooseMenuOption(picker(), 'done');
+    await waitFor(() => !row(standalone.id));
+    equal(repo.getThread(standalone.id).status, 'done');
+    equal(repo.getThread(child.id).status, 'active');
+    equal(summary(), '1 件在办 · 0 项待办');
+    assert(document.activeElement === row(parent.id).querySelector('button.project__title'));
+    equal(location.hash, route);
+
+    chooseHomeFilter('done');
+    equal(picker().textContent, '已完结');
+    button(document, '多选').click();
+    assert(!picker());
+    equal(row(standalone.id).querySelector('.work-status').textContent, '已完结');
+  });
   await test('在进展记录页切换子事线状态，保存失败保留状态和草稿', async () => {
     const parent = await thread('主事项');
     const child = await repo.createThread({ title: '票数统计', parent_id: parent.id });

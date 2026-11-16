@@ -64,7 +64,7 @@
 .search-result:focus-visible { outline-offset: -1px; border-radius: var(--r-sm); }
 .search-results .search-result.is-returned:not(:focus-visible) { background: var(--accent-soft); }
 .search-result.is-returned .search-return-note { display: inline; }
-.search-result, .project__title, .work-lane__link, .tl-item { scroll-margin-top: 64px; }
+.search-result, .project__title, .project__meta .work-status--picker, .work-lane__link, .tl-item { scroll-margin-top: 64px; }
 
 .work-status { display: inline-flex; align-items: center; gap: 6px; color: var(--work-status-color, var(--accent)); font-size: 13px; line-height: 1.5; white-space: nowrap; }
 .work-status[data-status="waiting"] { --work-status-color: var(--wait); }
