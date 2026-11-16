@@ -106,10 +106,15 @@ function install(data) {
   threadCache.clear();
   epoch += 1;
 }
+function sharedSnapshot() {
+  const { loaded, ...snapshot } = state;
+  return snapshot;
+}
+
 function mutate(change) {
   const task = writes.then(async () => {
     try {
-      const { data, result } = await (sharedMode ? updateSharedSnapshot(change) : idb.updateSnapshot(change));
+      const { data, result } = await (sharedMode ? updateSharedSnapshot(sharedSnapshot(), change) : idb.updateSnapshot(change));
       install(data);
       changes?.postMessage(data.revision);
       return result;
@@ -216,10 +221,11 @@ function threadIdsOfEntry(entryId) {
 /* ── 生命周期 ───────────────────────────────────────────── */
 
 export async function load() {
-  await writes;
+  const pending = writes;
+  await pending;
   const before = epoch;
-  const data = sharedMode ? await readSharedSnapshot(state.revision) : await idb.readSnapshot();
-  if (data && epoch === before) install(data);
+  const data = sharedMode ? await readSharedSnapshot(sharedSnapshot()) : await idb.readSnapshot();
+  if (data && epoch === before && writes === pending) install(data);
   return state;
 }
 export function revision() { return state.revision; }

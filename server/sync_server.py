@@ -1,6 +1,7 @@
-"""Authenticated snapshot storage for the single-account Shixian site."""
+"""Authenticated storage and incremental sync for the single-account Shixian site."""
 
 import argparse
+import base64
 from contextlib import closing, contextmanager
 import hashlib
 import hmac
@@ -14,13 +15,14 @@ import re
 import secrets
 import sqlite3
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 
 API = "/api/shixian/"
 COOKIE = "__Secure-shixianSession"
 SESSION_SECONDS = 30 * 24 * 60 * 60
 MAX_SNAPSHOT = 64 * 1024 * 1024
+CHANGE_HISTORY = 2048
 TABLES = ("threads", "entries", "links", "todos", "attachments")
 ID_TABLES = ("threads", "entries", "todos", "attachments")
 
@@ -94,6 +96,113 @@ def validate(snapshot):
         raise ValueError("sequences")
 
 
+def row_key(table, row):
+    return (row["thread_id"], row["entry_id"]) if table == "links" else row["id"]
+
+
+def read_key(table, key):
+    if table == "links":
+        if isinstance(key, (list, tuple)) and len(key) == 2 and all(map(valid_id, key)):
+            return tuple(key)
+    elif valid_id(key):
+        return key
+    raise ValueError("row key")
+
+
+def row_map(snapshot, table):
+    return {row_key(table, row): row for row in snapshot[table]}
+
+
+def merge_attachment(row, existing):
+    if row.get("missing") is True:
+        if "data_base64" in row:
+            raise ValueError("missing attachment has bytes")
+        return row
+    if "data_base64" in row:
+        encoded = row["data_base64"]
+        if not isinstance(encoded, str) or type(row.get("size_bytes")) is not int:
+            raise ValueError("attachment bytes")
+        if len(base64.b64decode(encoded, validate=True)) != row["size_bytes"]:
+            raise ValueError("attachment size")
+        return row
+    if existing is None or row.get("size_bytes") != existing.get("size_bytes"):
+        raise ValueError("missing attachment bytes")
+    if existing.get("missing"):
+        return {**row, "missing": True}
+    return {**row, "data_base64": existing["data_base64"]}
+
+
+def apply_changes(snapshot, changes, sequences):
+    if not isinstance(changes, dict) or not isinstance(sequences, dict):
+        raise ValueError("changes")
+    result = {**snapshot, "sequences": {**snapshot["sequences"], **sequences}}
+    for table, patch in changes.items():
+        if table not in TABLES or not isinstance(patch, dict):
+            raise ValueError("change table")
+        put, remove = patch.get("put"), patch.get("remove")
+        if not isinstance(put, list) or not isinstance(remove, list):
+            raise ValueError("change rows")
+        rows = row_map(snapshot, table)
+        seen = set()
+        for key in remove:
+            key = read_key(table, key)
+            if key in seen:
+                raise ValueError("duplicate row")
+            seen.add(key)
+            rows.pop(key, None)
+        for row in put:
+            if not isinstance(row, dict):
+                raise ValueError("change row")
+            key = read_key(table, row_key(table, row))
+            if key in seen:
+                raise ValueError("duplicate row")
+            seen.add(key)
+            rows[key] = merge_attachment(row, rows.get(key)) if table == "attachments" else row
+        result[table] = list(rows.values())
+    return result
+
+
+def index_changes(previous, current):
+    # The journal stores row keys, leaving file bytes only in the current snapshot.
+    keys = {}
+    files = []
+    for table in TABLES:
+        before, after = row_map(previous, table), row_map(current, table)
+        changed = sorted(key for key in before.keys() | after.keys() if before.get(key) != after.get(key))
+        if changed:
+            keys[table] = changed
+        if table == "attachments":
+            files = [key for key in changed
+                     if before.get(key, {}).get("data_base64") != after.get(key, {}).get("data_base64")]
+    return {"keys": keys, "files": files}
+
+
+def collect_changes(snapshot, journal):
+    keys = {table: set() for table in TABLES}
+    files = set()
+    for (body,) in journal:
+        changes = json.loads(body)
+        for table, changed in changes["keys"].items():
+            keys[table].update(tuple(key) if table == "links" else key for key in changed)
+        files.update(changes["files"])
+    result = {}
+    for table, changed in keys.items():
+        if not changed:
+            continue
+        rows = row_map(snapshot, table)
+        put, remove = [], []
+        for key in sorted(changed):
+            if key not in rows:
+                remove.append(key)
+                continue
+            row = rows[key]
+            if table == "attachments" and key not in files:
+                row = {field: value for field, value in row.items() if field != "data_base64"}
+            put.append(row)
+        result[table] = {"put": put, "remove": remove}
+    return result
+
+
 class Store:
     def __init__(self, path):
         self.path = path
@@ -112,6 +221,10 @@ class Store:
                 CREATE TABLE IF NOT EXISTS saved_requests (
                     id TEXT PRIMARY KEY,
                     revision INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS snapshot_changes (
+                    revision INTEGER PRIMARY KEY,
+                    body TEXT NOT NULL
                 );
             """)
             empty = {"app": "shixian", "version": 2, "sequences": {}, **{table: [] for table in TABLES}}
@@ -138,17 +251,24 @@ class Store:
         with self.connect() as db:
             db.execute("DELETE FROM sessions WHERE digest = ?", (digest,))
 
-    def read(self, etag):
+    def read(self, etag, since):
         # A poll that finds no changes does not read or return the records and attachments.
         with self.connect() as db:
             db.execute("BEGIN")
             revision, = db.execute("SELECT revision FROM snapshot WHERE id = 1").fetchone()
-            if etag == f'"{revision}"':
+            if etag == f'"{revision}"' or since == revision:
                 return revision, None
             body, = db.execute("SELECT body FROM snapshot WHERE id = 1").fetchone()
-        return revision, body
+            journal = []
+            if since is not None and 0 < revision - since <= CHANGE_HISTORY:
+                journal = db.execute("SELECT body FROM snapshot_changes WHERE revision > ? AND revision <= ?",
+                                     (since, revision)).fetchall()
+        snapshot = json.loads(body)
+        if journal and len(journal) == revision - since:
+            return revision, {"changes": collect_changes(snapshot, journal), "sequences": snapshot["sequences"]}
+        return revision, {"snapshot": snapshot}
 
-    def save(self, base, request_id, body):
+    def save(self, base, request_id, update):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             saved = db.execute("SELECT revision FROM saved_requests WHERE id = ?", (request_id,)).fetchone()
@@ -159,8 +279,22 @@ class Store:
             current, = db.execute("SELECT revision FROM snapshot WHERE id = 1").fetchone()
             if base != current:
                 raise RequestError(409, "conflict")
+            raw, = db.execute("SELECT body FROM snapshot WHERE id = 1").fetchone()
+            previous = json.loads(raw)
+            try:
+                snapshot = update(previous)
+                validate(snapshot)
+                body = json.dumps(snapshot, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+                size = len(body.encode("utf-8"))
+            except (ValueError, TypeError, KeyError, RecursionError):
+                raise RequestError(400, "invalid_records") from None
+            if size > MAX_SNAPSHOT:
+                raise RequestError(413, "too_large")
             revision = current + 1
             db.execute("UPDATE snapshot SET revision = ?, body = ? WHERE id = 1", (revision, body))
+            journal = json.dumps(index_changes(previous, snapshot), separators=(",", ":"))
+            db.execute("INSERT INTO snapshot_changes VALUES (?, ?)", (revision, journal))
+            db.execute("DELETE FROM snapshot_changes WHERE revision <= ?", (revision - CHANGE_HISTORY,))
             db.execute("INSERT INTO saved_requests VALUES (?, ?)", (request_id, revision))
             if revision % 256 == 0:
                 db.execute("DELETE FROM saved_requests WHERE revision < ?", (revision - 2000,))
@@ -245,7 +379,8 @@ class Handler(BaseHTTPRequestHandler):
         return f"{COOKIE}={token}; Path={API}; Max-Age={seconds}; Secure; HttpOnly; SameSite=Strict"
 
     def dispatch(self):
-        path = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        path = url.path
         if self.command != "GET" and self.headers.get("Origin") != self.server.origin:
             raise RequestError(403, "wrong_origin")
         if path == API + "session":
@@ -264,23 +399,30 @@ class Handler(BaseHTTPRequestHandler):
             raise RequestError(404, "not_found")
         self.require_session()
         if self.command == "GET":
-            revision, body = self.server.store.read(self.headers.get("If-None-Match"))
-            if body is None:
+            query = parse_qs(url.query, keep_blank_values=True)
+            since = None
+            if "since" in query:
+                values = query["since"]
+                if len(values) != 1 or not re.fullmatch(r"[0-9]{1,16}", values[0]) or int(values[0]) >= 2**53:
+                    raise RequestError(400, "invalid_revision")
+                since = int(values[0])
+            revision, data = self.server.store.read(self.headers.get("If-None-Match"), since)
+            if data is None:
                 self.reply(304, ETag=f'"{revision}"')
             else:
-                self.reply(200, {"revision": revision, "snapshot": json.loads(body)}, ETag=f'"{revision}"')
-        elif self.command == "PUT":
+                self.reply(200, {"revision": revision, **data}, ETag=f'"{revision}"')
+        elif self.command in ("PUT", "PATCH"):
             request = self.json_body(MAX_SNAPSHOT)
-            base, request_id, snapshot = request.get("revision"), request.get("requestId"), request.get("snapshot")
+            base, request_id = request.get("revision"), request.get("requestId")
             if type(base) is not int or not 0 <= base < 2**53 or not isinstance(request_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{20,80}", request_id):
                 raise RequestError(400, "invalid_revision")
-            try:
-                validate(snapshot)
-                body = json.dumps(snapshot, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-                body.encode("utf-8")
-            except (ValueError, TypeError, RecursionError):
-                raise RequestError(400, "invalid_records") from None
-            revision = self.server.store.save(base, request_id, body)
+
+            def update(snapshot):
+                if self.command == "PUT":
+                    return request.get("snapshot")
+                return apply_changes(snapshot, request.get("changes"), request.get("sequences", {}))
+
+            revision = self.server.store.save(base, request_id, update)
             self.reply(200, {"revision": revision})
         else:
             raise RequestError(405, "method")
@@ -296,7 +438,7 @@ class Handler(BaseHTTPRequestHandler):
             self.log_error("database temporarily unavailable")
             self.reply(503, {"error": "storage"})
 
-    do_GET = do_PUT = do_POST = do_DELETE = handle_request
+    do_GET = do_PUT = do_PATCH = do_POST = do_DELETE = handle_request
 
 
 def main():

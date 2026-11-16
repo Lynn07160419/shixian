@@ -77,29 +77,34 @@ export async function prepareBackup(payload) {
   const linked = new Set(data.links.map((l) => l.entry_id));
   data.entries = data.entries.map((e) => ({ ...e, is_inbox: !linked.has(e.id), occurred_at: new Date(e.occurred_at).toISOString() }));
   data.links = data.links.map(({ thread_id, entry_id }) => ({ thread_id, entry_id }));
-  data.attachments = data.attachments.map(({ data_base64, missing, blob: ignored, ...row }) => {
-    if (payload.version !== 2 || missing) return row;
-    try {
-      if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(data_base64)) fail('附件编码已损坏');
-      const binary = atob(data_base64);
-      if (row.size_bytes !== binary.length) fail('附件文件大小不匹配');
-      const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-      return { ...row, blob: new Blob([bytes], { type: row.mime_type }) };
-    } catch (error) {
-      fail(error.message.startsWith('备份') ? error.message.replace('备份无法恢复：', '') : '附件文件已损坏');
-    }
-  });
+  data.attachments = data.attachments.map((row) => decodeAttachment(row, { legacy: payload.version !== 2 }));
   return data;
+}
+
+export function decodeAttachment({ data_base64, missing, blob: ignored, ...row }, { legacy = false, cached } = {}) {
+  if (legacy || missing) return row;
+  if (data_base64 === undefined && cached) {
+    if (row.size_bytes !== cached.size) fail('附件文件大小不匹配');
+    return { ...row, blob: cached.type === row.mime_type ? cached : cached.slice(0, cached.size, row.mime_type) };
+  }
+  if (typeof data_base64 !== 'string'
+    || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(data_base64)) fail('附件编码已损坏');
+  const binary = atob(data_base64);
+  if (row.size_bytes !== binary.length) fail('附件文件大小不匹配');
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  return { ...row, blob: new Blob([bytes], { type: row.mime_type }) };
+}
+
+export async function encodeAttachment({ blob, ...row }) {
+  if (!blob) return { ...row, missing: true };
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const chunks = [];
+  for (let i = 0; i < bytes.length; i += 8192) chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
+  return { ...row, size_bytes: blob.size, data_base64: btoa(chunks.join('')) };
 }
 
 export async function serializeBackup(snapshot) {
   const attachments = [];
-  for (const { blob, ...row } of snapshot.attachments) {
-    if (!blob) { attachments.push({ ...row, missing: true }); continue; }
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    const chunks = [];
-    for (let i = 0; i < bytes.length; i += 8192) chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
-    attachments.push({ ...row, size_bytes: blob.size, data_base64: btoa(chunks.join('')) });
-  }
+  for (const row of snapshot.attachments) attachments.push(await encodeAttachment(row));
   return { ...snapshot, version: 2, attachments };
 }

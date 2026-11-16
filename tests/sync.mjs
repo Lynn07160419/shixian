@@ -1,0 +1,202 @@
+// node --test tests/sync.mjs
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { test } from 'node:test';
+
+const launcher = `
+import json
+import sqlite3
+import sys
+from pathlib import Path
+from http.server import ThreadingHTTPServer
+from server.sync_server import COOKIE, Handler, Store
+
+root = Path(sys.argv[1])
+database = root / "records.sqlite3"
+with sqlite3.connect(database) as db:
+    db.execute("CREATE TABLE snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL, body TEXT NOT NULL)")
+    db.execute("INSERT INTO snapshot VALUES (1, 47, ?)", ((root / "fixture.json").read_text(),))
+with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+    server.store = Store(database)
+    server.origin = "http://127.0.0.1:" + str(server.server_port)
+    token = server.store.issue_session("")
+    print(json.dumps({"origin": server.origin, "cookie": COOKIE + "=" + token}), flush=True)
+    server.serve_forever()
+`;
+
+test('shared sync applies changes across two devices on an existing database', { timeout: 20_000 }, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'shixian-sync-test-'));
+  const nativeFetch = globalThis.fetch;
+  const timestamp = '2026-11-16T02:00:00.000Z';
+  const fileBytes = Buffer.alloc(1_125_824, 23);
+  const legacy = {
+    app: 'shixian',
+    version: 2,
+    threads: [{ id: 1, title: '老事项', status: 'active', parent_id: null, created_at: timestamp }],
+    entries: [{ id: 1, content: '原始进展', occurred_at: timestamp, created_at: timestamp }],
+    links: [{ thread_id: 1, entry_id: 1 }],
+    todos: [{ id: 1, title: '老待办', thread_id: 1, done: false, created_at: timestamp }],
+    attachments: [{
+      id: 1, thread_id: 1, entry_id: 1, file_name: '旧附件.bin', mime_type: 'application/octet-stream',
+      size_bytes: fileBytes.length, data_base64: fileBytes.toString('base64'), created_at: timestamp,
+    }],
+    sequences: { threads: 1, entries: 1, todos: 1, attachments: 1 },
+  };
+  let server;
+  t.after(async () => {
+    globalThis.fetch = nativeFetch;
+    delete globalThis.document;
+    if (server && server.exitCode === null && server.signalCode === null) {
+      const exited = once(server, 'exit');
+      server.kill();
+      await exited;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  await writeFile(join(root, 'fixture.json'), JSON.stringify(legacy));
+  server = spawn('python3', ['-u', '-c', launcher, root], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const lines = createInterface({ input: server.stdout });
+  const [line] = await Promise.race([
+    once(lines, 'line'),
+    once(server, 'exit').then(([code]) => { throw new Error(`Sync fixture exited with code ${code}`); }),
+  ]);
+  const { origin, cookie } = JSON.parse(line);
+  const snapshotUrl = '/api/shixian/snapshot';
+  function request(url, options = {}) {
+    const headers = new Headers(options.headers);
+    headers.set('Cookie', cookie);
+    if (options.method && options.method !== 'GET') headers.set('Origin', origin);
+    return nativeFetch(new URL(url, origin), { ...options, headers });
+  }
+  function write(method, payload) {
+    return request(snapshotUrl, {
+      method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+  }
+  const requests = [];
+  let loseNextSaveResponse = false;
+  globalThis.fetch = async (url, options) => {
+    const method = options.method || 'GET';
+    const response = await request(url, options);
+    requests.push({
+      url, method, status: response.status,
+      sent: Buffer.byteLength(options.body || ''), received: Number(response.headers.get('Content-Length') || 0),
+      payload: options.body ? JSON.parse(options.body) : null,
+    });
+    if (loseNextSaveResponse && method === 'PATCH' && response.ok) {
+      loseNextSaveResponse = false;
+      await response.arrayBuffer();
+      return new Response('{"revision":', { status: 200 });
+    }
+    return response;
+  };
+  globalThis.document = { querySelector: () => ({ content: 'server' }) };
+  const oldBroadcastChannel = globalThis.BroadcastChannel;
+  globalThis.BroadcastChannel = undefined;
+  const [desktop, phone] = await Promise.all([
+    import('../src/repo.js?desktop'), import('../src/repo.js?phone'),
+  ]);
+  globalThis.BroadcastChannel = oldBroadcastChannel;
+
+  await t.test('both devices keep the old file and exchange only the checked todo', async (step) => {
+    const baseline = await (await request(snapshotUrl + '?since=46')).json();
+    assert.deepEqual(baseline, { revision: 47, snapshot: legacy });
+    await Promise.all([desktop.load(), phone.load()]);
+    const oldFile = phone.entriesOfThread(1)[0].attachments[0].blob;
+    assert.deepEqual(Buffer.from(await oldFile.arrayBuffer()), fileBytes);
+
+    requests.length = 0;
+    await desktop.updateTodo(1, { done: true });
+    assert.deepEqual(requests.map(({ method, status }) => [method, status]), [['PATCH', 200]]);
+    const save = requests[0];
+    assert.deepEqual(Object.keys(save.payload.changes), ['todos']);
+    assert.ok(save.sent < 1024);
+    await phone.load();
+    const pull = requests[1];
+    assert.equal(pull.url, snapshotUrl + '?since=47');
+    assert.ok(pull.received < 1024);
+    assert.equal(phone.todosOfThread(1)[0].done, true);
+    assert.equal(phone.entriesOfThread(1)[0].attachments[0].blob, oldFile);
+    await phone.load();
+    assert.equal(requests[2].status, 304);
+    step.diagnostic(`Todo save sent ${save.sent} B. The other device pulled ${pull.received} B.`);
+  });
+
+  await t.test('concurrent changes and a retried save preserve every record', async () => {
+    requests.length = 0;
+    await Promise.all([desktop.addTodo(1, '电脑新增'), phone.addTodo(1, '手机新增')]);
+    assert.ok(requests.some(({ status }) => status === 409));
+    assert.ok(requests.some(({ url }) => url.includes('?since=')));
+    assert.ok(requests.every(({ sent, received }) => sent < 1024 && received < 1024));
+    await Promise.all([desktop.load(), phone.load()]);
+    assert.deepEqual(desktop.todosOfThread(1), phone.todosOfThread(1));
+    assert.equal(new Set(phone.todosOfThread(1).map((row) => row.id)).size, 3);
+
+    requests.length = 0;
+    loseNextSaveResponse = true;
+    await desktop.addTodo(1, '重试只存一条');
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests[0].payload, requests[1].payload);
+    await phone.load();
+    assert.equal(phone.todosOfThread(1).filter(({ title }) => title === '重试只存一条').length, 1);
+  });
+
+  await t.test('attachment changes transfer once and deletions transfer only keys', async () => {
+    requests.length = 0;
+    const entry = await desktop.recordEntry({ content: '电脑新增附件', threadIds: [1],
+      attachments: [{ name: '新文件.txt', blob: new Blob(['新附件内容'], { type: 'text/plain' }) }] });
+    const [newFile] = requests[0].payload.changes.attachments.put;
+    assert.equal(newFile.data_base64, Buffer.from('新附件内容').toString('base64'));
+    await phone.load();
+    const updated = phone.entriesOfThread(1).find((row) => row.id === entry.id);
+    assert.equal(await updated.attachments[0].blob.text(), '新附件内容');
+
+    requests.length = 0;
+    await desktop.deleteEntry(entry.id);
+    assert.deepEqual(requests[0].payload.changes.attachments, { put: [], remove: [newFile.id] });
+    assert.deepEqual(requests[0].payload.changes.links, { put: [], remove: [[1, entry.id]] });
+    await phone.load();
+    assert.equal(phone.entriesOfThread(1).length, 1);
+
+    requests.length = 0;
+    const oldFile = phone.entriesOfThread(1)[0].attachments[0].blob;
+    await desktop.deleteThread(1);
+    const [moved] = requests[0].payload.changes.attachments.put;
+    assert.equal(moved.thread_id, null);
+    assert.ok(!Object.hasOwn(moved, 'data_base64'));
+    await phone.load();
+    assert.equal(phone.inboxEntries()[0].attachments[0].blob, oldFile);
+    assert.ok(requests[1].received < 1024);
+  });
+
+  await t.test('older tabs still sync, and invalid changes do not advance the revision', async () => {
+    const { revision, snapshot } = await (await request(snapshotUrl)).json();
+    snapshot.entries[0].content = '旧版标签页也能保存';
+    const saved = await write('PUT', { revision, requestId: crypto.randomUUID(), snapshot });
+    assert.equal(saved.status, 200);
+    await phone.load();
+    assert.equal(phone.inboxEntries()[0].content, '旧版标签页也能保存');
+    assert.ok(requests.at(-1).received < 1024);
+
+    requests.length = 0;
+    await desktop.load();
+    await desktop.restore(snapshot, { expectedRevision: desktop.revision() });
+    assert.ok(!Object.hasOwn(requests.at(-1).payload.changes, 'attachments'));
+    const before = await (await request(snapshotUrl)).json();
+    const invalid = await write('PATCH', {
+      revision: before.revision, requestId: crypto.randomUUID(),
+      changes: {
+        entries: { put: [{ ...before.snapshot.entries[0], content: '不应保存' }], remove: [] },
+        attachments: { put: [{ ...before.snapshot.attachments[0], data_base64: 'abc' }], remove: [] },
+      },
+    });
+    assert.equal(invalid.status, 400);
+    assert.deepEqual(await (await request(snapshotUrl)).json(), before);
+    assert.equal((await nativeFetch(origin + snapshotUrl + '?since=47')).status, 401);
+  });
+});
