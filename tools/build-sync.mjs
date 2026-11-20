@@ -9,7 +9,7 @@ await mkdir(output);
 for (const name of ['assets', 'src', 'login', 'local-records', 'manifest.webmanifest']) {
   await cp(join(source, name), join(output, name), { recursive: true });
 }
-for (const name of ['db.js', 'backup.js', 'styles/base.css', 'styles/access.css']) {
+for (const name of ['db.js', 'backup.js', 'schedule-data.js', 'styles/base.css', 'styles/access.css']) {
   await cp(join(source, 'src', name), join(output, 'local-records', name.split('/').at(-1)));
 }
 const local = await readFile(join(source, 'index.html'), 'utf8');

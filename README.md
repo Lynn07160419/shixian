@@ -59,7 +59,11 @@ python3 dev-server.py 5178
 
 「模型设置」默认接入腾讯云 TokenHub 的 `hy4-flash`，也支持修改 OpenAI 兼容接口地址。密钥只存入服务器状态目录的 `assistant.json`，通过一次连接验证后保存。聊天记录和草稿在当前浏览器标签页保留，事项、待办和进展仍由原同步服务保存。模型可读取文字记录和附件信息，附件正文需另行查看。
 
-同步服务新增 `assistant_service.py` 和 `assistant-tools.json`，部署时将它们和 `sync_server.py` 放在同一目录。没有数据库结构变更。模型协议检查可运行 `python3 -m unittest discover -s tests -p assistant.py`，浏览器回归继续使用 `node tools/test-server.mjs`。
+可以和 AI 拟定任意日期的安排表，预览后点「就按这个安排」保存。首页的「安排表」入口打开当天安排，页内可以切换已保存的日期。通过聊天调整后再次确认，会更新当天的安排。安排中的条目可以勾选完成，关联已有待办时同步更新该待办。
+
+安排表随记录一起同步、导出和恢复。浏览器数据库从 v1 升级到 v2，新增 `schedules` 表，原记录和附件保留。服务器沿用原 SQLite 文件，在快照中增加可选的 `schedules` 数组，兼容旧版记录和仍打开的旧页面。回退界面时可保留新版同步服务，以保留发布后新增的安排和记录。
+
+同步服务的 `assistant_service.py`、`assistant-tools.json` 和 `sync_server.py` 放在同一目录。模型协议检查可运行 `python3 -m unittest discover -s tests -p assistant.py`，浏览器回归继续使用 `node tools/test-server.mjs`。
 
 ## 数据在哪
 

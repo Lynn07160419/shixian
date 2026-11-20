@@ -1,5 +1,7 @@
 /** 可移植备份。v2 带附件原始字节，兼容只含文字的 v1。 */
-const TABLES = ['threads', 'entries', 'links', 'todos', 'attachments'];
+import { validateSchedule } from './schedule-data.js';
+
+const TABLES = ['threads', 'entries', 'links', 'todos', 'attachments', 'schedules'];
 const isId = (id) => Number.isSafeInteger(id) && id > 0;
 const isTime = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value));
 const fail = (message) => { throw new Error(`备份无法恢复：${message}`); };
@@ -16,7 +18,7 @@ export function inspectBackup(payload) {
   if (!payload || payload.app !== 'shixian') throw new Error('这不是事线的备份文件');
   if (![1, 2].includes(payload.version ?? 1)) fail('版本不受支持，请更新事线后再试');
   for (const table of TABLES) {
-    if (!Array.isArray(payload[table]) && !(['todos', 'attachments'].includes(table) && payload[table] === undefined)) {
+    if (!Array.isArray(payload[table]) && !(['todos', 'attachments', 'schedules'].includes(table) && payload[table] === undefined)) {
       fail(`${table} 数据不完整`);
     }
   }
@@ -64,6 +66,12 @@ export function inspectBackup(payload) {
     if ((a.entry_id != null && !ids.entries.has(a.entry_id)) || (a.thread_id != null && !ids.threads.has(a.thread_id))) fail('附件归属不存在');
     if (typeof a.file_name !== 'string' || typeof a.mime_type !== 'string') fail('附件信息不完整');
     if (payload.version === 2 && !a.missing && typeof a.data_base64 !== 'string') fail('缺少附件文件');
+  }
+  const dates = new Set();
+  for (const schedule of rows.schedules) {
+    validateSchedule(schedule);
+    if (dates.has(schedule.date)) fail('同一日期有重复的安排表');
+    dates.add(schedule.date);
   }
   return {
     threads: rows.threads.length, entries: rows.entries.length, attachments: rows.attachments.length,

@@ -36,6 +36,12 @@ INSTRUCTIONS = """你是用户自己的事线助手，使用简洁、自然的�
 用可点击的站内链接指向事项和记录，例如 [事项名](#/thread/12)、
 [这条进展](#/thread/12/records?entry=34)、[收件箱记录](#/inbox?entry=34)。
 附件仅提供文件名和归属，尚未读取正文时不得推断附件内容。
+用户想排某天的安排表时，先明确日期，再调用 propose_schedule 展示完整预览，网页确认后才保存。
+用户说“就这么干”“确认”或要求固定安排时，同样调用 propose_schedule，让用户看到最终版本并保存。
+安排可以覆盖任意日期。已有安排先用 get_schedules 查阅，调整时保留用户未要求更改的条目。
+关联现有待办时提供 todo_id，关联事项时提供 thread_id，不臆造编号。新建议只作为安排条目保存，
+不额外新建待办。时间段用 time 表示，可以是“09:00–10:00”“上午”或空字符串，避免擅自修改原截止日。
+确认后简短回复并链接 [查看安排表](#/schedules?date=YYYY-MM-DD)，不用再次逐项重复。
 只谈用户需要的内容，编号、工具参数和系统实现不必展示。"""
 
 
@@ -149,6 +155,8 @@ def workspace(snapshot):
         "open_todos": [{key: row.get(key) for key in ("id", "title", "thread_id", "due_date", "done")}
                        for row in todos[:300]],
         "open_todo_count": len(todos),
+        "schedules": [{"date": row["date"], "title": row["title"], "item_count": len(row["items"])}
+                      for row in snapshot.get("schedules", [])[:100]],
         "recent_entries": [{"id": row["id"], "content": row["content"][:3000],
                             "content_truncated": len(row["content"]) > 3000,
                             "occurred_at": row["occurred_at"], "thread_ids": links.get(row["id"], [])}

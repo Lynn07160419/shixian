@@ -11,6 +11,7 @@
 
 import * as idb from './db.js';
 import { sharedMode, readSharedSnapshot, updateSharedSnapshot } from './sync.js';
+import { validateSchedule } from './schedule-data.js';
 
 const STATUS = { active: '在推进', waiting: '等对方回话', done: '已完结' };
 
@@ -20,6 +21,7 @@ const state = {
   links: [],
   todos: [],
   attachments: [],
+  schedules: [],
   loaded: false,
 };
 
@@ -748,6 +750,58 @@ export function attachmentsOfThread(threadId) {
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
+/* ── 已确认的安排 ───────────────────────────────────────── */
+
+export function listSchedules() {
+  return [...state.schedules].sort((a, b) => b.date.localeCompare(a.date));
+}
+
+export function scheduleOn(date) { return state.schedules.find((row) => row.date === date) || null; }
+
+export function saveSchedule({ date, title, items }, { expectedRevision, expectedScheduleVersion } = {}) {
+  return mutate((data) => {
+    const previous = data.schedules.find((row) => row.date === date);
+    if (expectedScheduleVersion !== undefined && (previous?.updated_at || null) !== expectedScheduleVersion) {
+      throw new Error('这天的安排刚有更新，请重新查看后再确认。');
+    }
+    const time = nowIso();
+    const schedule = {
+      id: previous?.id || nextId(data, 'schedules'), date, title: title.trim(),
+      created_at: previous?.created_at || time, updated_at: time,
+      items: items.map((item) => {
+        const todo = item.todo_id ? data.todos.find((row) => row.id === item.todo_id) : null;
+        const old = previous?.items.find((row) => item.todo_id ? row.todo_id === item.todo_id : row.text === item.text);
+        const thread = data.threads.find((row) => row.id === item.thread_id);
+        if (item.todo_id && !todo && old?.todo_id !== item.todo_id) throw new Error('关联的待办已不存在，请重新安排。');
+        if (item.thread_id && !thread && old?.thread_id !== item.thread_id) throw new Error('关联的事项已不存在，请重新安排。');
+        return { time: item.time.trim(), text: item.text.trim(), thread_id: thread?.id || null,
+          todo_id: todo?.id || null, done: todo ? todo.done : old?.done || false };
+      }),
+    };
+    validateSchedule(schedule);
+    if (previous) replaceRow(data, 'schedules', schedule);
+    else data.schedules = [...data.schedules, schedule];
+    return schedule;
+  }, expectedRevision);
+}
+
+export function setScheduleItemDone(id, index, done, { expectedUpdatedAt } = {}) {
+  return mutate((data) => {
+    const schedule = requireRow(data, 'schedules', id);
+    if (expectedUpdatedAt && schedule.updated_at !== expectedUpdatedAt) throw new Error('安排刚有调整，请核对后重新勾选。');
+    if (!Number.isSafeInteger(index) || !schedule.items[index]) throw new Error('这项安排已不存在，请刷新后再试。');
+    const item = schedule.items[index];
+    const todo = data.todos.find((row) => row.id === item.todo_id);
+    if (todo) replaceRow(data, 'todos', { ...todo, done, done_at: done ? todo.done_at || nowIso() : null });
+    replaceRow(data, 'schedules', { ...schedule, updated_at: nowIso(),
+      items: schedule.items.map((row, i) => i === index ? { ...row, done } : row) });
+  });
+}
+
+export function deleteSchedule(id, { expectedRevision } = {}) {
+  return mutate((data) => { data.schedules = data.schedules.filter((row) => row.id !== id); }, expectedRevision);
+}
+
 /* ── 导入导出 ───────────────────────────────────────────── */
 
 export function dump({ includeBlobs = false } = {}) {
@@ -759,6 +813,7 @@ export function dump({ includeBlobs = false } = {}) {
     entries: state.entries,
     links: state.links,
     todos: state.todos,
+    schedules: state.schedules,
     attachments: includeBlobs ? state.attachments : state.attachments.map(({ blob, ...rest }) => rest),
   };
 }

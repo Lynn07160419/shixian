@@ -1,0 +1,70 @@
+import { el } from '../dom.js';
+import { go, replaceRouteQuery } from '../router.js';
+import { topbar, bindStickyTopbar } from '../components/topbar.js';
+import { choiceMenu } from '../components/choice-menu.js';
+import { scheduleTable } from '../components/schedule.js';
+import { confirmDialog, toast } from '../ui.js';
+import { setChatDraft } from '../assistant.js';
+import * as repo from '../repo.js';
+
+export async function render({ query = new URLSearchParams() } = {}) {
+  const page = el('div', { class: 'overview-page schedule-page' });
+  const body = el('div');
+  const requested = query.get('date');
+  let date = /^\d{4}-\d{2}-\d{2}$/.test(requested || '') ? requested : repo.todayYmd();
+  const picker = choiceMenu({ label: '选择安排日期', choices: [], onSelect: (value) => {
+    date = value;
+    replaceRouteQuery({ date });
+    paint();
+  } });
+  const dates = el('div', { class: 'schedule-dates' }, [el('span', { class: 'muted small', text: '日期' }), picker.node]);
+  page.append(topbar({ back: true, title: '安排表' }), dates, body);
+
+  function arrange() {
+    setChatDraft(`${repo.scheduleOn(date) ? '帮我调整' : '帮我拟定'} ${date} 的安排表，结合事线中的事项和待办，先让我确认。`);
+    go('/assistant');
+  }
+  function paint(focusIndex = null) {
+    const schedules = repo.listSchedules();
+    const choices = [...new Set([repo.todayYmd(), date, ...schedules.map((row) => row.date)])].sort().reverse();
+    picker.setChoices(choices.map((value) => [value, value === repo.todayYmd() ? `${value} · 今天` : value]), date);
+    body.replaceChildren();
+    const schedule = repo.scheduleOn(date);
+    if (!schedule) {
+      body.append(el('p', { class: 'overview-empty', text: '这天还没有确认的安排。' }),
+        el('button', { class: 'btn btn--primary', text: '和 AI 安排这一天', onClick: arrange }));
+      return;
+    }
+    body.append(el('div', { class: 'schedule-heading' }, [
+      el('h1', { text: schedule.title }),
+      el('button', { class: 'btn btn--sm', text: '调整安排', onClick: arrange }),
+    ]), scheduleTable(schedule, { interactive: true, onChange: (index, done) => toggle(schedule, index, done) }),
+    el('button', { class: 'btn btn--sm btn--danger schedule-delete', text: '删除这天的安排', onClick: remove }));
+    if (focusIndex !== null) body.querySelector(`[data-schedule-item="${focusIndex}"]`)?.focus({ preventScroll: true });
+  }
+  async function toggle(schedule, index, done) {
+    if (page.dataset.editing === 'true') return;
+    page.dataset.editing = 'true';
+    const checkbox = body.querySelector(`[data-schedule-item="${index}"]`);
+    checkbox.disabled = true;
+    try { await repo.setScheduleItemDone(schedule.id, index, done, { expectedUpdatedAt: schedule.updated_at }); if (page.isConnected) paint(index); }
+    catch (error) { await repo.load().catch(() => {}); if (page.isConnected) paint(); toast(error.message); }
+    finally { page.dataset.editing = 'false'; checkbox.disabled = false; }
+  }
+  async function remove() {
+    const schedule = repo.scheduleOn(date);
+    if (!schedule) return;
+    const expectedRevision = repo.revision();
+    const result = await confirmDialog({
+      title: `删除 ${date} 的安排？`, message: '删除这份安排表，关联的事项、待办和进展会保留。',
+      confirmText: '删除', danger: true, onConfirm: async () => {
+        await repo.deleteSchedule(schedule.id, { expectedRevision });
+        return true;
+      },
+    });
+    if (result && page.isConnected) { paint(); picker.button.focus({ preventScroll: true }); }
+  }
+  paint();
+  bindStickyTopbar(page);
+  return page;
+}

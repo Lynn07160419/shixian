@@ -3,6 +3,7 @@
 import argparse
 import base64
 from contextlib import closing, contextmanager
+from datetime import date as CalendarDate
 import hashlib
 import hmac
 from http import HTTPStatus
@@ -30,8 +31,8 @@ SESSION_SECONDS = 30 * 24 * 60 * 60
 MAX_SNAPSHOT = 64 * 1024 * 1024
 CHANGE_HISTORY = 2048
 EVENT_HEARTBEAT_SECONDS = 15
-TABLES = ("threads", "entries", "links", "todos", "attachments")
-ID_TABLES = ("threads", "entries", "todos", "attachments")
+TABLES = ("threads", "entries", "links", "todos", "attachments", "schedules")
+ID_TABLES = ("threads", "entries", "todos", "attachments", "schedules")
 
 
 class RequestError(Exception):
@@ -52,6 +53,7 @@ def validate(snapshot):
     """Check record identities and relationships before replacing the stored snapshot."""
     if not isinstance(snapshot, dict) or snapshot.get("app") != "shixian" or snapshot.get("version") != 2:
         raise ValueError("format")
+    snapshot.setdefault("schedules", [])
     for table in TABLES:
         if not isinstance(snapshot.get(table), list) or not all(isinstance(row, dict) for row in snapshot[table]):
             raise ValueError(table)
@@ -98,6 +100,28 @@ def validate(snapshot):
             raise ValueError("attachment")
         if not row.get("missing") and not isinstance(row.get("data_base64"), str):
             raise ValueError("attachment data")
+    dates = set()
+    for schedule in snapshot["schedules"]:
+        date = schedule.get("date")
+        try:
+            if not isinstance(date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+                raise ValueError()
+            CalendarDate.fromisoformat(date)
+        except (ValueError, TypeError):
+            raise ValueError("schedule date") from None
+        if date in dates or not isinstance(schedule.get("title"), str) or not schedule["title"].strip() or len(schedule["title"]) > 300:
+            raise ValueError("schedule")
+        dates.add(date)
+        items = schedule.get("items")
+        if not isinstance(items, list) or not 1 <= len(items) <= 100:
+            raise ValueError("schedule items")
+        for item in items:
+            if (not isinstance(item, dict) or not isinstance(item.get("text"), str) or not item["text"].strip()
+                    or len(item["text"]) > 2000 or not isinstance(item.get("time"), str)
+                    or len(item["time"]) > 50 or type(item.get("done")) is not bool):
+                raise ValueError("schedule item")
+            if any(item.get(key) is not None and not valid_id(item[key]) for key in ("thread_id", "todo_id")):
+                raise ValueError("schedule reference")
     sequences = snapshot.get("sequences")
     if not isinstance(sequences, dict) or any(table not in ID_TABLES or not valid_id(value) for table, value in sequences.items()):
         raise ValueError("sequences")
@@ -117,7 +141,7 @@ def read_key(table, key):
 
 
 def row_map(snapshot, table):
-    return {row_key(table, row): row for row in snapshot[table]}
+    return {row_key(table, row): row for row in snapshot.get(table, [])}
 
 
 def merge_attachment(row, existing):
@@ -278,6 +302,7 @@ class Store:
                 journal = db.execute("SELECT body FROM snapshot_changes WHERE revision > ? AND revision <= ?",
                                      (since, revision)).fetchall()
         snapshot = json.loads(body)
+        snapshot.setdefault("schedules", [])
         if journal and len(journal) == revision - since:
             return revision, {"changes": collect_changes(snapshot, journal), "sequences": snapshot["sequences"]}
         return revision, {"snapshot": snapshot}
@@ -474,7 +499,13 @@ class Handler(BaseHTTPRequestHandler):
 
             def update(snapshot):
                 if self.command == "PUT":
-                    return request.get("snapshot")
+                    replacement = request.get("snapshot")
+                    if isinstance(replacement, dict) and "schedules" not in replacement:
+                        replacement = {**replacement, "schedules": snapshot.get("schedules", [])}
+                        if "schedules" in snapshot.get("sequences", {}):
+                            replacement["sequences"] = {**replacement.get("sequences", {}),
+                                                        "schedules": snapshot["sequences"]["schedules"]}
+                    return replacement
                 return apply_changes(snapshot, request.get("changes"), request.get("sequences", {}))
 
             revision = self.server.store.save(base, request_id, update)

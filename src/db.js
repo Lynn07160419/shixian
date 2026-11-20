@@ -7,7 +7,7 @@
  */
 
 const DB_NAME = 'shixian';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let opening = null;
 
@@ -24,6 +24,7 @@ function open() {
 
     req.onupgradeneeded = () => {
       const d = req.result;
+      if (!d.objectStoreNames.contains('schedules')) d.createObjectStore('schedules', { keyPath: 'id' });
 
       if (!d.objectStoreNames.contains('threads')) {
         const s = d.createObjectStore('threads', { keyPath: 'id', autoIncrement: true });
@@ -82,7 +83,7 @@ function open() {
  * 取一个事务。连接失效（被浏览器回收）时重开一次再试，
  * 这是页面开着很久之后写不进去的常见原因。
  */
-export const TABLES = ['threads', 'entries', 'links', 'todos', 'attachments'];
+export const TABLES = ['threads', 'entries', 'links', 'todos', 'attachments', 'schedules'];
 
 /** 请求成功还不等于事务提交成功；只有 complete 后才能向界面报成功。 */
 async function transaction(names, mode, work) {

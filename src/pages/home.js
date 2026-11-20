@@ -1,6 +1,6 @@
 /** 首页录入、独立待办与主事项总览。 */
 import { el, icon, isComposing } from '../dom.js';
-import { go, replaceRouteQuery, attentionPath } from '../router.js';
+import { go, replaceRouteQuery, attentionPath, followLink } from '../router.js';
 import { toast, sheet, focusItem } from '../ui.js';
 import { dueLabel, dueTone, greeting, relative } from '../format.js';
 import * as repo from '../repo.js';
@@ -69,9 +69,11 @@ export async function render({ query = new URLSearchParams() } = {}) {
   body.append(toolbar, list, batchBar);
   const nav = homeNav();
   const summaryLine = el('p', { class: 'overview-hero__sub' });
+  const scheduleLink = el('a', { class: 'home-schedule-link', dataset: { navKey: 'home:schedules' },
+    onClick: (event) => followLink(event, `/schedules?date=${repo.todayYmd()}`) });
   const create = createButton(afterCreate, openBulk);
   const hero = el('div', { class: 'overview-hero' }, [
-    el('div', { class: 'grow' }, [el('h1', { class: 'record-title', text: '手头的事' }), summaryLine]),
+    el('div', { class: 'grow' }, [el('h1', { class: 'record-title', text: '手头的事' }), summaryLine, scheduleLink]),
     create,
   ]);
   const { node: composer, refreshTargets } = composerCard({
@@ -143,6 +145,8 @@ export async function render({ query = new URLSearchParams() } = {}) {
     focusItem(next, { scroll: 'nearest', mark: false });
   }
   function paint() {
+    scheduleLink.textContent = repo.scheduleOn(repo.todayYmd()) ? '今天的安排 ›' : '安排表 ›';
+    scheduleLink.href = `#/schedules?date=${repo.todayYmd()}`;
     nav.updateInboxCount();
     const todos = repo.todosOfThread(null);
     const pendingTodos = todos.filter((todo) => !todo.done).length;

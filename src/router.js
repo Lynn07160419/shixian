@@ -11,6 +11,7 @@ const ROUTES = [
   { name: 'inbox', pattern: /^\/inbox\/?$/, load: () => import('./pages/inbox.js') },
   { name: 'search', pattern: /^\/search\/?$/, load: () => import('./pages/search.js') },
   { name: 'assistant', pattern: /^\/assistant\/?$/, load: () => import('./pages/assistant.js') },
+  { name: 'schedules', pattern: /^\/schedules\/?$/, load: () => import('./pages/schedules.js') },
   { name: 'settings', pattern: /^\/settings\/?$/, load: () => import('./pages/settings.js') },
 ];
 
@@ -157,7 +158,7 @@ async function handle({ locate = false } = {}) {
   const node = await mod.render({ params, query, locating: locate || (!samePage && !saved) });
   if (myToken !== token) return;
 
-  host.classList.toggle('app--overview', ['home', 'thread', 'assistant'].includes(matched.name));
+  host.classList.toggle('app--overview', ['home', 'thread', 'assistant', 'schedules'].includes(matched.name));
   host.replaceChildren(node);
   current = { name: matched.name, mod, params };
   collect();

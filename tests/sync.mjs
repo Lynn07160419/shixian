@@ -105,7 +105,7 @@ test('shared sync applies changes across two devices on an existing database', {
 
   await t.test('both devices keep the old file and exchange only the checked todo', async (step) => {
     const baseline = await (await request(snapshotUrl + '?since=46')).json();
-    assert.deepEqual(baseline, { revision: 47, snapshot: legacy });
+    assert.deepEqual(baseline, { revision: 47, snapshot: { ...legacy, schedules: [] } });
     await Promise.all([desktop.load(), phone.load()]);
     const oldFile = phone.entriesOfThread(1)[0].attachments[0].blob;
     assert.deepEqual(Buffer.from(await oldFile.arrayBuffer()), fileBytes);
@@ -198,6 +198,26 @@ test('shared sync applies changes across two devices on an existing database', {
     assert.equal(invalid.status, 400);
     assert.deepEqual(await (await request(snapshotUrl)).json(), before);
     assert.equal((await nativeFetch(origin + snapshotUrl + '?since=47')).status, 401);
+  });
+
+  await t.test('confirmed schedules sync incrementally and survive a legacy full save', async () => {
+    await desktop.load();
+    const before = desktop.revision();
+    await desktop.saveSchedule({ date: '2026-12-08', title: '同步安排', items: [{ time: '上午', text: '检查同步' }] });
+    const delta = await (await request(snapshotUrl + '?since=' + before)).json();
+    assert.deepEqual(Object.keys(delta.changes), ['schedules']);
+    await phone.load();
+    assert.equal(phone.scheduleOn('2026-12-08').items[0].text, '检查同步');
+    const baseline = await (await request(snapshotUrl)).json();
+    const legacySnapshot = { ...baseline.snapshot };
+    delete legacySnapshot.schedules;
+    legacySnapshot.sequences = { ...legacySnapshot.sequences };
+    delete legacySnapshot.sequences.schedules;
+    const response = await write('PUT', { revision: baseline.revision, requestId: crypto.randomUUID(), snapshot: legacySnapshot });
+    assert.equal(response.status, 200);
+    await phone.load();
+    assert.equal(phone.listSchedules().length, 1);
+    assert.equal(await phone.dump({ includeBlobs: true }).attachments.find((file) => file.id === 1).blob.text(), fileBytes.toString());
   });
 
   await t.test('commit notifications deliver the latest readable revision and catch up after reconnect', async () => {

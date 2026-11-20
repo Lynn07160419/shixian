@@ -308,3 +308,30 @@ button.work-todo__text:hover > span:first-child, button.todo__text:hover { text-
 @media (max-width: 639px) {
   .detail-page .thread-head__time { font-size: 12px; }
 }
+
+.home-schedule-link { display: inline-flex; align-items: center; min-height: 36px; color: var(--accent-ink); font-size: 14px; }
+.home-schedule-link:hover { text-decoration: underline; text-underline-offset: .2em; }
+.schedule-dates { display: flex; align-items: center; gap: 12px; padding-block: 16px 20px; }
+.schedule-heading { display: flex; align-items: baseline; gap: 14px; margin-bottom: 10px; }
+.schedule-heading h1 { font-family: var(--font-record); font-size: 25px; }
+.schedule-heading .btn { margin-left: auto; padding-right: 0; flex: none; }
+.schedule-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 15px; }
+.schedule-table th { padding: 10px 0; border-bottom: 1px solid var(--line-strong); font-weight: 400; color: var(--ink-3); text-align: left; }
+.schedule-table th:first-child { width: 140px; }
+.schedule-table td { padding: 15px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.schedule-table__time { padding-right: 20px !important; color: var(--ink-2); overflow-wrap: anywhere; }
+.schedule-table__item { display: flex; align-items: flex-start; gap: 12px; overflow-wrap: anywhere; }
+.schedule-table a { color: var(--accent-ink); }
+.schedule-table a:hover { text-decoration: underline; text-underline-offset: .2em; }
+.schedule-table tr[data-done="true"] .schedule-table__item > :last-child { color: var(--ink-3); text-decoration: line-through; }
+.schedule-check { position: relative; flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin-top: 3px; border: 1px solid var(--line-strong); border-radius: 3px; font-size: 13px; line-height: 1; }
+.schedule-check::after { content: ''; position: absolute; inset: -10px; }
+.schedule-check[aria-checked="true"] { border-color: var(--accent); background: var(--accent); color: var(--surface); }
+.schedule-check:disabled { opacity: .5; cursor: wait; }
+.schedule-delete { margin-top: 22px; padding-left: 0; }
+.assistant-result .schedule-table { margin-block: 10px 20px; }
+@media (max-width: 600px) {
+  .schedule-table th:first-child { width: 94px; }
+  .schedule-table__time { padding-right: 14px !important; font-size: 13px; }
+  .schedule-heading h1 { font-size: 22px; }
+}

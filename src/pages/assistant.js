@@ -3,6 +3,7 @@ import { followLink } from '../router.js';
 import { topbar, bindStickyTopbar } from '../components/topbar.js';
 import { assistantSettings } from '../components/assistant-settings.js';
 import { chat, watchChat, setChatDraft, sendChat, continueChat, stopChat, newChat, readAssistantConfig } from '../assistant.js';
+import { scheduleTable } from '../components/schedule.js';
 
 let disconnect = null;
 
@@ -13,7 +14,7 @@ export function destroy() {
 }
 
 function localPath(value) {
-  return /^\/(?:thread\/\d+(?:\/(?:records|todos))?|inbox|search|settings)?(?:\?[\w%=&:.-]*)?$/.test(value);
+  return /^\/(?:thread\/\d+(?:\/(?:records|todos))?|inbox|search|settings|schedules)?(?:\?[\w%=&:.-]*)?$/.test(value);
 }
 
 function recordLink(label, path, key) {
@@ -122,6 +123,10 @@ export async function render() {
           ? recordLink(result.summary + ' ›', result.path, `assistant:result:${message.tool_call_id}`)
           : el('span', { text: result.summary || result.error }));
         log.appendChild(row);
+        if (result.draft) log.appendChild(el('section', { class: 'schedule-draft', 'aria-label': '尚未确认的安排' }, [
+          el('p', { class: 'small muted', text: `${result.draft.date} · ${result.draft.title}` }),
+          scheduleTable({ ...result.draft, items: result.draft.items.map((item) => ({ ...item, done: false })) }),
+        ]));
       } else if (message.content?.trim()) {
         log.appendChild(el('article', { class: `assistant-message assistant-message--${message.role}`,
           'aria-label': message.role === 'user' ? '你' : '事线助手' }, [richText(message.content)]));

@@ -1,0 +1,69 @@
+import { el } from '../dom.js';
+import { sheet } from '../ui.js';
+import { followLink } from '../router.js';
+import * as repo from '../repo.js';
+import { validateSchedule } from '../schedule-data.js';
+
+export function scheduleTable(schedule, { interactive = false, onChange } = {}) {
+  const body = el('tbody');
+  for (const [index, item] of schedule.items.entries()) {
+    const todo = item.todo_id ? repo.dump().todos.find((row) => row.id === item.todo_id) : null;
+    const done = todo ? todo.done : item.done;
+    const thread = repo.getThread(todo?.thread_id || item.thread_id);
+    const path = todo ? `${todo.thread_id ? `/thread/${todo.thread_id}/todos` : '/'}?todo=${todo.id}`
+      : thread ? `/thread/${thread.id}` : null;
+    const text = path ? el('a', { text: item.text, href: `#${path}`, dataset: { navKey: `schedule:${schedule.id || schedule.date}:${index}` },
+      onClick: (event) => followLink(event, path) }) : el('span', { text: item.text });
+    const checkbox = interactive ? el('button', {
+      class: 'schedule-check', type: 'button', role: 'checkbox', 'aria-checked': String(done),
+      'aria-label': `${done ? '重新打开' : '完成'}「${item.text}」`,
+      dataset: { scheduleItem: String(index) }, text: done ? '✓' : '',
+      onClick: () => onChange(index, !done),
+    }) : null;
+    body.appendChild(el('tr', { dataset: { done: String(done) } }, [
+      el('td', { class: 'schedule-table__time', text: item.time || '待安排' }),
+      el('td', {}, [el('div', { class: 'schedule-table__item' }, [checkbox, text])]),
+    ]));
+  }
+  return el('table', { class: 'schedule-table' }, [
+    el('thead', {}, [el('tr', {}, [el('th', { scope: 'col', text: '时间' }), el('th', { scope: 'col', text: '安排' })])]), body,
+  ]);
+}
+
+export function confirmSchedule(draft) {
+  const reviewedVersion = repo.scheduleOn(draft.date)?.updated_at || null;
+  const preview = { ...draft, items: draft.items.map((item) => ({ ...item, done: false })) };
+  validateSchedule(preview);
+  return new Promise((resolve) => {
+    let settled = false;
+    let saving = false;
+    const finish = (value) => { if (!settled) { settled = true; resolve(value); } };
+    const error = el('p', { class: 'form-error', role: 'alert' });
+    const confirm = el('button', { class: 'btn btn--primary', text: '就按这个安排', onClick: submit });
+    const adjust = el('button', { class: 'btn', text: '再调整', onClick: () => dialog.close() });
+    const dialog = sheet({
+      title: draft.title, description: `${draft.date}${repo.scheduleOn(draft.date) ? ' · 确认后更新这天的安排' : ''}`,
+      canDismiss: () => !saving, onClose: () => { if (!saving) finish(null); },
+      footer: () => el('div', { class: 'row' }, [adjust, confirm]),
+    });
+    dialog.body.append(scheduleTable(preview), error);
+    async function submit() {
+      if (saving) return;
+      saving = true;
+      confirm.disabled = adjust.disabled = true;
+      confirm.textContent = '正在保存…';
+      error.textContent = '';
+      try {
+        const saved = await repo.saveSchedule(draft, { expectedScheduleVersion: reviewedVersion });
+        finish(saved);
+        dialog.close();
+      } catch (failure) {
+        error.textContent = failure.message;
+      } finally {
+        saving = false;
+        confirm.disabled = adjust.disabled = false;
+        confirm.textContent = '就按这个安排';
+      }
+    }
+  });
+}

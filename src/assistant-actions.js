@@ -2,8 +2,10 @@ import * as repo from './repo.js';
 import { confirmDialog } from './ui.js';
 import { confirmThreadsDeletion } from './components/thread-delete.js';
 import { entryPath } from './router.js';
+import { confirmSchedule } from './components/schedule.js';
 
 export const ACTION_LABELS = {
+  get_schedules: '查阅安排表', propose_schedule: '拟定安排表',
   get_records: '查阅记录', create_thread: '新建事项', update_thread: '修改事项',
   complete_thread: '完结整个事项', delete_threads: '删除事项', merge_threads: '合并事项',
   set_parent: '调整事项归属', record_entry: '记录进展', update_entry: '修改进展',
@@ -87,6 +89,9 @@ export async function executeAssistantTool(call, tools, { expectedRevision } = {
   validate(args, definition.parameters);
   await repo.load();
   if (name === 'get_records') return { ok: true, ...readRecords(args) };
+  if (name === 'get_schedules') return { ok: true, schedules: args.date
+    ? [repo.scheduleOn(args.date)].filter(Boolean)
+    : repo.listSchedules().map(({ date, title, items }) => ({ date, title, count: items.length })) };
   if (expectedRevision !== repo.revision()) throw new Error('记录刚有更新，请重新读取后再操作。');
   const options = { expectedRevision };
   const success = (summary, path = '/', result = null) => ({ ok: true, modified: true, summary, path, result });
@@ -94,6 +99,11 @@ export async function executeAssistantTool(call, tools, { expectedRevision } = {
     { id: record.id, title: record.title, status: record.status, parent_id: record.parent_id });
   const cancelled = { ok: false, cancelled: true, summary: '已取消，未执行这项操作。' };
   switch (name) {
+    case 'propose_schedule': {
+      const schedule = await confirmSchedule(args);
+      return schedule ? success(`已保存 ${schedule.date} 的安排`, `/schedules?date=${schedule.date}`, schedule)
+        : { ...cancelled, summary: '安排尚未确认，可以继续调整。', draft: args };
+    }
     case 'create_thread':
       return threadResult(await repo.createThread({ ...args, expectedRevision }), '已建立');
     case 'update_thread':

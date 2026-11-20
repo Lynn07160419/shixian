@@ -121,7 +121,7 @@ async function diffSharedSnapshot(previous, current) {
   const changes = {};
   for (const table of TABLES) {
     if (previous[table] === current[table]) continue;
-    const left = byKey(table, previous[table]);
+    const left = byKey(table, previous[table] || []);
     const put = [];
     for (const row of current[table]) {
       const key = keyText(rowKey(table, row));
@@ -147,7 +147,7 @@ async function diffSharedSnapshot(previous, current) {
 function applySharedChanges(previous, changes, sequences, revision) {
   const current = { ...previous, sequences, revision };
   for (const [table, { put, remove }] of Object.entries(changes)) {
-    const rows = byKey(table, previous[table]);
+    const rows = byKey(table, previous[table] || []);
     for (const key of remove) rows.delete(keyText(key));
     for (const row of put) {
       const key = keyText(rowKey(table, row));
