@@ -145,7 +145,7 @@ export async function render({ query = new URLSearchParams() } = {}) {
     focusItem(next, { scroll: 'nearest', mark: false });
   }
   function paint() {
-    scheduleLink.textContent = repo.scheduleOn(repo.todayYmd()) ? '今天的安排 ›' : '安排表 ›';
+    scheduleLink.textContent = '安排表';
     scheduleLink.href = `#/schedules?date=${repo.todayYmd()}`;
     nav.updateInboxCount();
     const todos = repo.todosOfThread(null);

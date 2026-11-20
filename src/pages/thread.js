@@ -51,6 +51,7 @@ export async function render({ params, query = new URLSearchParams() }) {
 
   let editing = editingId === id;
   let savingInfo = false;
+  let submitInfo = null;
   let completionToast = null;
   const editButton = el('button', {
     class: 'btn edit-toggle', text: '编辑事项',
@@ -95,7 +96,7 @@ export async function render({ params, query = new URLSearchParams() }) {
     const h1 = page.querySelector('h1');
     if (!h1 || !h1.isConnected) return; // 还没挂到页面上时 rect 全是 0，会误判
     const showName = h1.getBoundingClientRect().bottom < 52;
-    barTitle.textContent = showName ? (repo.getThread(id)?.title || '') : '';
+    barTitle.textContent = showName ? h1.textContent : '';
     barTitle.classList.toggle('topbar__brand--clip', showName);
   };
   window.addEventListener('scroll', onScroll, { passive: true });
@@ -104,7 +105,11 @@ export async function render({ params, query = new URLSearchParams() }) {
     completionToast?.();
   };
 
-  function toggleEditing() {
+  async function toggleEditing() {
+    if (savingInfo) return;
+    if (editing && editor.querySelector('.detail-editor__info[data-dirty="true"]')) {
+      if (!await submitInfo() || !page.isConnected) return;
+    }
     const top = bar.getBoundingClientRect().bottom;
     const visible = [...body.querySelectorAll('[data-todo-id], [data-entry-id], [data-attachment-id], .work-lane__link')].filter((node) => {
       const rect = node.getBoundingClientRect();
@@ -118,7 +123,10 @@ export async function render({ params, query = new URLSearchParams() }) {
     editingId = editing ? id : null;
     paint();
     const kept = key && body.querySelector(`[${key}="${CSS.escape(anchor.getAttribute(key))}"]`);
-    if (!kept) return;
+    if (!kept) {
+      if (!editing) editButton.focus({ preventScroll: true });
+      return;
+    }
     if (located) focusItem(kept, {
       control: editing && key === 'data-todo-id' ? 'button.todo__text, button.work-todo__text'
         : editing && key === 'data-entry-id' ? '.record-edit' : '[role="checkbox"], button, a[href]',
@@ -148,7 +156,7 @@ export async function render({ params, query = new URLSearchParams() }) {
     const collect = nextGeneration();
 
     page.dataset.editing = String(editing);
-    editButton.textContent = editing ? '退出编辑' : '编辑事项';
+    editButton.textContent = editing ? '完成编辑' : '编辑事项';
     editButton.setAttribute('aria-expanded', String(editing));
     editor.hidden = !editing;
     editor.replaceChildren(...(editing ? [editInfo(t), editManagement(t)] : []));
@@ -231,7 +239,8 @@ export async function render({ params, query = new URLSearchParams() }) {
     const head = el('div', { class: 'thread-head' });
 
     const parent = repo.parentOf(t.id);
-    head.appendChild(el('h1', { class: 'record-title', text: t.title }));
+    const draftName = editing ? infoDrafts.get(`${t.id}:${t.created_at}`)?.title : null;
+    head.appendChild(el('h1', { class: 'record-title', text: draftName?.trim() || t.title }));
     head.appendChild(el('div', { class: 'thread-head__meta' }, [
       t.children.length ? statusMark(t) : editing ? null : pickWorkStatus(t, afterQuickStatus),
       !editing ? waitingDuration(t) : null,
@@ -356,6 +365,7 @@ export async function render({ params, query = new URLSearchParams() }) {
     const person = input('counterpart', '相关人');
     const inputs = { title: name, due_date: due, counterpart: person };
     const error = el('p', { class: 'form-error', role: 'alert' });
+    const pending = el('p', { class: 'small muted detail-editor__status', role: 'status' });
     const save = el('button', { class: 'btn btn--primary', text: '保存基本信息', type: 'button', onClick: submit });
     const clear = el('button', {
       class: 'btn btn--sm detail-editor__clear', text: '清除日期', type: 'button',
@@ -373,7 +383,7 @@ export async function render({ params, query = new URLSearchParams() }) {
         field('截止日', due, 'detail-editor__date', clear),
         field('相关人', person, 'detail-editor__person'),
       ]),
-      el('div', { class: 'detail-editor__save' }, [error, save]),
+      el('div', { class: 'detail-editor__save' }, [pending, error, save]),
     ]);
     for (const control of Object.values(inputs)) {
       control.addEventListener('input', onInput);
@@ -401,13 +411,27 @@ export async function render({ params, query = new URLSearchParams() }) {
       sync();
     }
     function sync() {
+      const dirty = !!Object.keys(changes(true)).length;
+      form.dataset.dirty = String(dirty);
+      pending.hidden = !dirty || savingInfo;
+      pending.textContent = dirty ? '尚未保存' : '';
+      const heading = head.querySelector('h1');
+      if (heading) heading.textContent = name.value.trim() || original.title;
+      onScroll();
+      editButton.disabled = savingInfo;
       clear.hidden = !due.value;
       for (const control of [...Object.values(inputs), clear]) control.disabled = savingInfo;
       save.textContent = savingInfo ? '保存中…' : '保存基本信息';
-      save.disabled = savingInfo || !name.value.trim() || !Object.keys(changes(true)).length;
+      save.disabled = savingInfo || !name.value.trim() || !dirty;
     }
     async function submit() {
-      if (savingInfo || save.disabled) return;
+      if (savingInfo) return false;
+      if (!name.value.trim()) {
+        error.textContent = '请填写事项名称。';
+        name.focus();
+        return false;
+      }
+      if (save.disabled) return true;
       const submitted = remember();
       const patch = changes(true);
       if ('due_date' in patch && !patch.due_date) patch.due_date = null;
@@ -423,7 +447,7 @@ export async function render({ params, query = new URLSearchParams() }) {
           toast(message);
           if (page.isConnected && editing) paint();
         }
-        return;
+        return false;
       }
       savingInfo = false;
       const remaining = { ...infoDrafts.get(key) };
@@ -437,7 +461,9 @@ export async function render({ params, query = new URLSearchParams() }) {
         editButton.focus({ preventScroll: true });
       }
       toast('已保存事项');
+      return true;
     }
+    submitInfo = submit;
     sync();
     return form;
   }

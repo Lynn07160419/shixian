@@ -665,6 +665,34 @@ async function run() {
     assert(!status());
     equal(document.querySelector('.thread-head .work-status').textContent, '等回复');
   });
+  await test('改名同步预览标题，完成编辑保存，失败保留输入并可重试', async () => {
+    const t = await thread('原事项名称');
+    mount(await detail({ params: [String(t.id)] }));
+    button(document, '编辑事项').click();
+    type(document.querySelector('[aria-label="事项名称"]'), '修改后的事项');
+    equal(document.querySelector('.detail-page h1').textContent, '修改后的事项');
+    equal(repo.getThread(t.id).title, '原事项名称');
+    equal(document.querySelector('.detail-editor__status').textContent, '尚未保存');
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'threads') throw new DOMException('quota', 'QuotaExceededError');
+      return original.apply(this, args);
+    };
+    try {
+      button(document, '完成编辑').click();
+      await waitFor(() => document.querySelector('.detail-editor .form-error')?.textContent.includes('空间不足'));
+      equal(document.querySelector('.detail-page').dataset.editing, 'true');
+      equal(document.querySelector('[aria-label="事项名称"]').value, '修改后的事项');
+      equal(repo.getThread(t.id).title, '原事项名称');
+    } finally { IDBObjectStore.prototype.put = original; }
+    button(document, '完成编辑').click();
+    await waitFor(() => document.querySelector('.detail-page').dataset.editing === 'false');
+    equal(repo.getThread(t.id).title, '修改后的事项');
+    equal(document.querySelector('.detail-page h1').textContent, '修改后的事项');
+    mount(await home());
+    equal(document.querySelector('.project__title').textContent, '修改后的事项');
+    equal(document.querySelector('.home-schedule-link').textContent, '安排表');
+  });
   await test('页内改分支状态保留基本信息草稿，整件完结直接进入确认', async () => {
     const p = await thread('项目'); const c = await repo.createThread({ title: '唯一分支', parent_id: p.id });
     mount(await detail({ params: [String(p.id)] }));
@@ -681,7 +709,8 @@ async function run() {
     equal(document.querySelector('.detail-editor [aria-label="事项名称"]').value, '更新的项目');
     equal(document.querySelector('.detail-editor [aria-label="截止日"]').value, '2026-12-20');
     button(document, '保存基本信息').click();
-    await waitFor(() => document.querySelector('.detail-page h1').textContent === '更新的项目');
+    await waitFor(() => repo.getThread(p.id).title === '更新的项目');
+    equal(document.querySelector('.detail-page h1').textContent, '更新的项目');
     equal(repo.getThread(p.id).due_date, '2026-12-20'); equal(repo.getThread(p.id).counterpart, '联络同事');
     equal(repo.getThread(p.id).status, 'waiting');
     button(document, '完结整件事').click();
@@ -813,7 +842,7 @@ async function run() {
     await waitFor(() => !document.querySelector('.sheet'));
     equal(repo.todosOfThread(c.id)[0].title, '确认新流程');
     equal(repo.todosOfThread(c.id)[0].due_date, '2026-12-20');
-    button(document, '退出编辑').click();
+    button(document, '完成编辑').click();
     assert(!document.querySelector('button.work-todo__text, .work-add'));
     assert(document.querySelector('.detail-editor').hidden);
     assert(document.querySelector('.work-lane').textContent.includes('确认新流程'));
@@ -829,7 +858,7 @@ async function run() {
     button([...document.querySelectorAll('.sheet')].at(-1), '删除').click();
     await waitFor(() => document.querySelectorAll('.todo').length === 1);
     equal(repo.todosOfThread(t.id).map((todo) => todo.title), ['另一项待办']);
-    button(document, '退出编辑').click(); document.querySelector('.todo__box').click();
+    button(document, '完成编辑').click(); document.querySelector('.todo__box').click();
     await waitFor(() => document.querySelector('.todo__box').getAttribute('aria-checked') === 'true');
     equal(repo.getThread(t.id).done_todos, 1);
   });
@@ -859,7 +888,7 @@ async function run() {
     type(document.querySelector('.sheet textarea'), '更新后的消息');
     button(document.querySelector('.sheet'), '保存').click();
     await waitFor(() => document.querySelector('.tl-item__body')?.textContent === '更新后的消息');
-    button(document, '退出编辑').click();
+    button(document, '完成编辑').click();
     assert(!document.querySelector('.tl-item__edit, .att__preview')); equal(repo.entriesOfThread(t.id)[0].content, '更新后的消息');
   });
   await test('首页每件事只有一个打开入口，顶栏直达与批量新建可用', async () => {
@@ -1033,7 +1062,7 @@ async function run() {
     button(document, '编辑事项').click();
     assert(document.activeElement.matches('button.work-todo__text'));
     equal(document.activeElement.closest('[data-todo-id]').dataset.todoId, String(todo.id));
-    button(document, '退出编辑').click();
+    button(document, '完成编辑').click();
     equal(document.activeElement.getAttribute('aria-label'), todo.title);
     document.activeElement.click();
     await waitFor(() => document.activeElement?.getAttribute('aria-label') === remaining.title);
@@ -1063,7 +1092,7 @@ async function run() {
     await waitFor(() => !!document.querySelector('.work-map'));
     equal(document.querySelector('.detail-page').dataset.editing, 'true');
     equal(document.activeElement.dataset.navKey, `branch:${c.id}`);
-    button(document, '退出编辑').click();
+    button(document, '完成编辑').click();
     history.back(); await waitFor(() => document.querySelector('.home-filter')?.textContent === '等回复');
     equal(document.activeElement.dataset.navKey, `project:${p.id}`);
     document.querySelector('.topbar a[href="#/search"]').click();
