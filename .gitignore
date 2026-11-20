@@ -13,6 +13,7 @@ node_modules/
 *旧记录*.json
 server-login
 account.json
+assistant.json
 
 /.workbuddy/
 /docs/*

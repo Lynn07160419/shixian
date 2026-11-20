@@ -1,0 +1,150 @@
+import { el, isComposing } from '../dom.js';
+import { followLink } from '../router.js';
+import { topbar, bindStickyTopbar } from '../components/topbar.js';
+import { assistantSettings } from '../components/assistant-settings.js';
+import { chat, watchChat, setChatDraft, sendChat, continueChat, stopChat, newChat, readAssistantConfig } from '../assistant.js';
+
+let disconnect = null;
+
+export function destroy() {
+  disconnect?.();
+  disconnect = null;
+  stopChat();
+}
+
+function localPath(value) {
+  return /^\/(?:thread\/\d+(?:\/(?:records|todos))?|inbox|search|settings)?(?:\?[\w%=&:.-]*)?$/.test(value);
+}
+
+function recordLink(label, path, key) {
+  if (!localPath(path)) return el('span', { text: label });
+  return el('a', { href: '#' + path, dataset: { navKey: key }, text: label,
+    onClick: (event) => followLink(event, path) });
+}
+
+function richText(text) {
+  const node = el('div', { class: 'assistant-message__text' });
+  for (const paragraph of text.split(/\n\s*\n/)) {
+    const line = el('p');
+    const pattern = /\[([^\]\n]+)\]\(#(\/[^\s)]*)\)|\*\*([^*]+)\*\*|`([^`]+)`/g;
+    let from = 0;
+    for (const match of paragraph.matchAll(pattern)) {
+      line.appendChild(document.createTextNode(paragraph.slice(from, match.index)));
+      line.appendChild(match[1] ? recordLink(match[1], match[2], `assistant:${match[2]}`)
+        : el(match[3] ? 'strong' : 'code', { text: match[3] || match[4] }));
+      from = match.index + match[0].length;
+    }
+    line.appendChild(document.createTextNode(paragraph.slice(from)));
+    node.appendChild(line);
+  }
+  return node;
+}
+
+export async function render() {
+  const page = el('div', { class: 'overview-page assistant-page' });
+  const log = el('div', { class: 'assistant-log', role: 'log', 'aria-label': '与事线的对话', 'aria-live': 'off' });
+  const activity = el('p', { class: 'assistant-activity small muted', role: 'status' });
+  const retry = el('button', { class: 'btn btn--primary', text: '继续回复', onClick: () => continueChat() });
+  const errorText = el('p', { role: 'alert' });
+  const error = el('div', { class: 'assistant-error' }, [errorText, retry]);
+  const start = el('button', { class: 'btn btn--primary', text: '看看今天要做什么', onClick: () => send('今天有什么事情需要做？请结合到期日和最新进展帮我安排。') });
+  const connect = el('button', { class: 'btn btn--primary', text: '连接模型', onClick: () => assistantSettings() });
+  const welcome = el('div', { class: 'assistant-welcome' }, [
+    el('h1', { text: '把手头的事聊清楚' }),
+    el('p', { class: 'muted', text: '可以问今天先做什么，也可以直接说要新增、修改或删除哪些记录。' }),
+    start, connect,
+  ]);
+  const input = el('textarea', {
+    class: 'assistant-input', rows: 2, maxLength: 12000, placeholder: '问一问，或说说你要做的操作…',
+    'aria-label': '向事线提问或操作记录', value: chat.draft,
+    dataset: matchMedia('(min-width: 768px)').matches ? { initialFocus: 'true' } : {},
+    onInput: () => { setChatDraft(input.value); sync(); fit(); },
+    onKeydown: (event) => {
+      if (event.key === 'Enter' && !event.shiftKey && !isComposing(event) && matchMedia('(pointer: fine)').matches) {
+        event.preventDefault();
+        send(input.value);
+      }
+    },
+  });
+  const sendButton = el('button', { class: 'btn btn--primary', type: 'submit', text: '发送' });
+  const stop = el('button', { class: 'btn', type: 'button', text: '停止回复', onClick: () => stopChat() });
+  const composer = el('form', { class: 'assistant-composer', onSubmit: (event) => { event.preventDefault(); send(input.value); } }, [
+    input,
+    el('div', { class: 'assistant-composer__bar' }, [
+      el('span', { class: 'assistant-key-hint tiny faint', text: 'Enter 发送 · Shift + Enter 换行' }),
+      stop, sendButton,
+    ]),
+  ]);
+  const dock = el('div', { class: 'dock assistant-dock' }, [composer]);
+  const reset = el('button', { class: 'btn btn--sm', text: '新对话', onClick: () => { newChat(); input.value = ''; fit(); } });
+  const model = el('button', { class: 'btn btn--sm', text: '模型设置', onClick: () => assistantSettings() });
+  page.append(topbar({ back: true, title: '事线对话', actions: [reset, model] }), welcome, log, activity, error, dock);
+  let scheduled = false;
+  disconnect = watchChat(() => {
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(() => { scheduled = false; if (page.isConnected) paint(); });
+  });
+
+  function sync() {
+    page.setAttribute('aria-busy', String(chat.busy));
+    page.dataset.dirty = String(!!input.value.trim());
+    sendButton.disabled = chat.busy || !input.value.trim() || !chat.config?.configured;
+    stop.hidden = !chat.busy;
+    sendButton.hidden = chat.busy;
+    reset.hidden = !chat.messages.length;
+    reset.disabled = model.disabled = chat.busy;
+    input.readOnly = chat.busy;
+  }
+  function fit() {
+    input.style.height = 'auto';
+    input.style.height = `${Math.min(150, Math.max(58, input.scrollHeight))}px`;
+    page.style.setProperty('--assistant-dock-height', `${dock.offsetHeight}px`);
+  }
+  function paint() {
+    const nearBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 160;
+    welcome.hidden = !!chat.messages.length;
+    start.hidden = !chat.config?.configured;
+    connect.hidden = !chat.config || chat.config.configured;
+    activity.textContent = chat.busy ? chat.activity || '正在查看事线…' : '';
+    activity.hidden = !activity.textContent;
+    error.hidden = !chat.error;
+    errorText.textContent = chat.error;
+    retry.hidden = chat.busy || !chat.config?.configured;
+    log.replaceChildren();
+    for (const message of chat.messages) {
+      if (message.role === 'tool') {
+        let result;
+        try { result = JSON.parse(message.content); } catch { continue; }
+        if (!result.summary && !result.error) continue;
+        const row = el('div', { class: 'assistant-result', dataset: { result: result.ok ? 'success' : result.cancelled ? 'cancelled' : 'error' } });
+        row.appendChild(result.ok && result.path
+          ? recordLink(result.summary + ' ›', result.path, `assistant:result:${message.tool_call_id}`)
+          : el('span', { text: result.summary || result.error }));
+        log.appendChild(row);
+      } else if (message.content?.trim()) {
+        log.appendChild(el('article', { class: `assistant-message assistant-message--${message.role}`,
+          'aria-label': message.role === 'user' ? '你' : '事线助手' }, [richText(message.content)]));
+      }
+    }
+    if (chat.partial) log.appendChild(el('article', { class: 'assistant-message assistant-message--assistant' }, [richText(chat.partial)]));
+    if (input.value !== chat.draft) input.value = chat.draft;
+    sync();
+    fit();
+    if (nearBottom && page.isConnected) requestAnimationFrame(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+  }
+  async function send(text) {
+    if (chat.busy || !text.trim()) return;
+    if (!chat.config?.configured) { assistantSettings(); return; }
+    await sendChat(text.trim());
+  }
+  paint();
+  bindStickyTopbar(page);
+  readAssistantConfig().catch((failure) => {
+    if (!page.isConnected) return;
+    chat.error = failure.message;
+    paint();
+  });
+  requestAnimationFrame(() => { if (page.isConnected) fit(); });
+  return page;
+}

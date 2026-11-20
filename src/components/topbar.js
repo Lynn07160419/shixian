@@ -38,6 +38,7 @@ export function homeNav() {
   const badge = el('span', { class: 'home-nav__count', 'aria-hidden': 'true' });
   const inbox = link('收件箱', '/inbox', badge);
   const node = el('nav', { class: 'home-nav', 'aria-label': '首页导航' }, [
+    sharedMode ? link('对话', '/assistant') : null,
     link('搜索', '/search'), inbox,
     sharedMode ? link('设置', '/settings') : null,
   ]);

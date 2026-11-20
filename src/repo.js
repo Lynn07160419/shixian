@@ -111,10 +111,16 @@ function sharedSnapshot() {
   return snapshot;
 }
 
-function mutate(change) {
+function mutate(change, expectedRevision) {
   const task = writes.then(async () => {
     try {
-      const { data, result } = await (sharedMode ? updateSharedSnapshot(sharedSnapshot(), change) : idb.updateSnapshot(change));
+      const checked = (data, revision = data.revision) => {
+        if (expectedRevision !== undefined && expectedRevision !== revision) {
+          throw new Error('记录刚有更新，请重新读取后再操作。');
+        }
+        return change(data, revision);
+      };
+      const { data, result } = await (sharedMode ? updateSharedSnapshot(sharedSnapshot(), checked) : idb.updateSnapshot(checked));
       install(data);
       changes?.postMessage(data.revision);
       return result;
@@ -306,7 +312,7 @@ export function knownTitles() {
 }
 
 export async function createThread(options) {
-  const id = await mutate((data) => makeThread(data, options).id);
+  const id = await mutate((data) => makeThread(data, options).id, options.expectedRevision);
   return getThread(id);
 }
 function makeThread(data, { title, status = 'active', due_date = null, counterpart = '', parent_id = null, created_at = nowIso() }) {
@@ -342,7 +348,7 @@ export function createThreads(titles) {
   });
 }
 
-export async function mergeThreads({ title, threadIds }) {
+export async function mergeThreads({ title, threadIds, expectedRevision }) {
   const groupId = await mutate((data) => {
     const ids = new Set(threadIds.map(Number));
     if (ids.size < 2) throw new Error('请至少选两件事项');
@@ -355,17 +361,17 @@ export async function mergeThreads({ title, threadIds }) {
     const group = makeThread(data, { title });
     data.threads = data.threads.map((row) => ids.has(row.id) ? { ...threadPatch(row, {}), parent_id: group.id } : row);
     return group.id;
-  });
+  }, expectedRevision);
   return getThread(groupId);
 }
 
-export async function setParent(threadId, parentId) {
+export async function setParent(threadId, parentId, { expectedRevision } = {}) {
   await mutate((data) => {
     const row = requireRow(data, 'threads', threadId);
     const pid = parentId ? Number(parentId) : null;
     checkParent(data, row.id, pid);
     replaceRow(data, 'threads', { ...row, parent_id: pid, updated_at: nowIso() });
-  });
+  }, expectedRevision);
   return getThread(threadId);
 }
 
@@ -385,17 +391,17 @@ function threadPatch(row, patch) {
   }
   return next;
 }
-export async function updateThread(id, patch) {
+export async function updateThread(id, patch, { expectedRevision } = {}) {
   await mutate((data) => {
     const row = requireRow(data, 'threads', id);
     if ('status' in patch && data.threads.some((thread) => thread.parent_id === row.id)) {
       throw new Error('主事项状态由子事线汇总，请切换子事线的状态。');
     }
     return replaceRow(data, 'threads', threadPatch(row, patch));
-  });
+  }, expectedRevision);
   return getThread(id);
 }
-export function completeThread(id) {
+export function completeThread(id, { expectedRevision } = {}) {
   return mutate((data) => {
     const thread = requireRow(data, 'threads', id);
     const changes = [];
@@ -407,7 +413,7 @@ export function completeThread(id) {
       return next;
     });
     return changes;
-  });
+  }, expectedRevision);
 }
 export function undoCompleteThread(changes) {
   return mutate((data) => {
@@ -436,7 +442,7 @@ function threadDeletion(data, threadIds) {
 }
 export function threadDeletionImpact(threadIds) { return threadDeletion(state, threadIds); }
 export function deleteThread(id) { return deleteThreads([id]); }
-export function deleteThreads(threadIds, reviewed = null) {
+export function deleteThreads(threadIds, reviewed = null, { expectedRevision } = {}) {
   return mutate((data) => {
     const { targets, ids, orphaned, todos, files } = threadDeletion(data, threadIds);
     const sameSet = (a, b) => a.size === b.size && [...a].every((value) => b.has(value));
@@ -456,12 +462,12 @@ export function deleteThreads(threadIds, reviewed = null) {
     data.attachments = data.attachments.filter((a) => !ids.has(a.thread_id) || a.entry_id != null)
       .map((a) => ids.has(a.thread_id) ? { ...a, thread_id: null } : a);
     return { inbox: orphaned.size };
-  });
+  }, expectedRevision);
 }
 
 /* ── 进展记录 ───────────────────────────────────────────── */
 
-export function recordEntry({ content, threadIds = [], occurredAt = null, source = 'text', allowEmpty = false, attachments = [] }) {
+export function recordEntry({ content, threadIds = [], occurredAt = null, source = 'text', allowEmpty = false, attachments = [], expectedRevision }) {
   return mutate((data) => {
     const text = String(content || '').trim();
     if (!text && !attachments.length && !allowEmpty) throw new Error('内容不能为空');
@@ -483,7 +489,7 @@ export function recordEntry({ content, threadIds = [], occurredAt = null, source
       }
     }
     return entry;
-  });
+  }, expectedRevision);
 }
 
 /**
@@ -531,7 +537,7 @@ export function inboxCount() {
 }
 
 export function attachEntry(entryId, threadIds) { return attachEntries([entryId], threadIds); }
-export function attachEntries(entryIds, threadIds) {
+export function attachEntries(entryIds, threadIds, { expectedRevision } = {}) {
   return mutate((data) => {
     if (!threadIds.length) throw new Error('先选一条事线');
     for (const id of entryIds) {
@@ -539,9 +545,9 @@ export function attachEntries(entryIds, threadIds) {
       addLinks(data, entry.id, threadIds);
       replaceRow(data, 'entries', { ...entry, is_inbox: false, updated_at: nowIso() });
     }
-  });
+  }, expectedRevision);
 }
-export function updateEntry(entryId, patch) {
+export function updateEntry(entryId, patch, { expectedRevision } = {}) {
   return mutate((data) => {
     const e = requireRow(data, 'entries', entryId);
     const next = { ...e, edited: true, updated_at: nowIso() };
@@ -555,7 +561,7 @@ export function updateEntry(entryId, patch) {
     replaceRow(data, 'entries', next);
     recalcActivity(data, data.links.filter((l) => l.entry_id === e.id).map((l) => l.thread_id));
     return next;
-  });
+  }, expectedRevision);
 }
 function removeEntries(data, ids) {
   const affected = data.links.filter((l) => ids.has(l.entry_id)).map((l) => l.thread_id);
@@ -566,8 +572,8 @@ function removeEntries(data, ids) {
   recalcActivity(data, affected);
   return before - data.entries.length;
 }
-export function deleteEntry(entryId) {
-  return mutate((data) => { removeEntries(data, new Set([Number(entryId)])); });
+export function deleteEntry(entryId, { expectedRevision } = {}) {
+  return mutate((data) => { removeEntries(data, new Set([Number(entryId)])); }, expectedRevision);
 }
 export function deleteInboxEntries(entryIds) {
   return mutate((data) => {
@@ -577,7 +583,7 @@ export function deleteInboxEntries(entryIds) {
     return { deleted: removeEntries(data, ids) };
   });
 }
-export function detachEntry(entryId, threadId) {
+export function detachEntry(entryId, threadId, { expectedRevision } = {}) {
   return mutate((data) => {
     const e = requireRow(data, 'entries', entryId);
     const tid = Number(threadId);
@@ -586,7 +592,7 @@ export function detachEntry(entryId, threadId) {
     replaceRow(data, 'entries', { ...e, is_inbox: inbox });
     recalcActivity(data, [tid]);
     return { inbox };
-  });
+  }, expectedRevision);
 }
 
 /* ── 待办 ───────────────────────────────────────────────── */
@@ -604,16 +610,16 @@ export function todosOfThread(threadId) {
     });
 }
 
-export function addTodo(threadId, title, dueDate = null) {
+export function addTodo(threadId, title, dueDate = null, { expectedRevision } = {}) {
   return mutate((data) => {
     const owner = threadId === null ? null : requireRow(data, 'threads', threadId).id;
     const row = { id: nextId(data, 'todos'), thread_id: owner, title: titleText(title),
       done: false, done_at: null, due_date: validDate(dueDate), sort_order: 0, created_at: nowIso() };
     data.todos = [...data.todos, row];
     return row;
-  });
+  }, expectedRevision);
 }
-export function updateTodo(id, patch) {
+export function updateTodo(id, patch, { expectedRevision } = {}) {
   return mutate((data) => {
     const row = requireRow(data, 'todos', id);
     const next = { ...row };
@@ -624,10 +630,10 @@ export function updateTodo(id, patch) {
       next.done_at = next.done ? (row.done_at || nowIso()) : null;
     }
     return replaceRow(data, 'todos', next);
-  });
+  }, expectedRevision);
 }
-export function deleteTodo(id) {
-  return mutate((data) => { data.todos = data.todos.filter((t) => t.id !== Number(id)); });
+export function deleteTodo(id, { expectedRevision } = {}) {
+  return mutate((data) => { data.todos = data.todos.filter((t) => t.id !== Number(id)); }, expectedRevision);
 }
 
 /** 所有未完成、今天或更早到期的待办 */
@@ -732,8 +738,8 @@ function makeAttachment(data, { entryId = null, threadId = null, blob, name = ''
   return row;
 }
 export function addAttachment(options) { return mutate((data) => makeAttachment(data, options)); }
-export function deleteAttachment(id) {
-  return mutate((data) => { data.attachments = data.attachments.filter((a) => a.id !== Number(id)); });
+export function deleteAttachment(id, { expectedRevision } = {}) {
+  return mutate((data) => { data.attachments = data.attachments.filter((a) => a.id !== Number(id)); }, expectedRevision);
 }
 
 export function attachmentsOfThread(threadId) {

@@ -10,6 +10,7 @@ import { render as detail, destroy as destroyDetail } from '../src/pages/thread.
 import { renderWorkMap, taskMeter } from '../src/components/work-map.js';
 import { render as settings } from '../src/pages/settings.js';
 import { start } from '../src/router.js';
+import { executeAssistantTool } from '../src/assistant-actions.js';
 const results = [];
 const assert = (value, message = '断言失败') => { if (!value) throw new Error(message); };
 const equal = (a, b) => assert(JSON.stringify(a) === JSON.stringify(b), `${JSON.stringify(a)} ≠ ${JSON.stringify(b)}`);
@@ -50,6 +51,46 @@ const recordCount = () => repo.dump().entries.length;
 async function run() {
   if (location.port !== '5189') throw new Error('请先运行 node tools/test-server.mjs，再打开专用测试网址。');
   await repo.load();
+  const assistantTools = await (await fetch('../server/assistant-tools.json')).json();
+  const assistantAction = (name, args, expectedRevision = repo.revision()) => executeAssistantTool({
+    id: 'regression-action', function: { name, arguments: JSON.stringify(args) },
+  }, assistantTools, { expectedRevision });
+  await test('聊天操作校验参数和修订号，拒绝用过时资料覆盖刚保存的记录', async () => {
+    const owner = await thread('测试事项');
+    const todo = await repo.addTodo(owner.id, '原待办');
+    const revision = repo.revision();
+    await repo.updateTodo(todo.id, { title: '另一端刚更新的待办' });
+    await rejects(() => assistantAction('update_todo', { id: todo.id, patch: { done: true } }, revision), '更新');
+    await rejects(() => assistantAction('update_todo', { id: todo.id, patch: { done: 'false' } }), '格式');
+    equal(repo.todosOfThread(owner.id)[0].title, '另一端刚更新的待办');
+    equal(repo.todosOfThread(owner.id)[0].done, false);
+    const saved = await assistantAction('update_todo', { id: todo.id, patch: { done: true } });
+    assert(saved.ok && saved.modified);
+    equal(repo.todosOfThread(owner.id)[0].done, true);
+  });
+  await test('聊天查阅和修改进展保留附件，删除取消和确认分别生效', async () => {
+    const owner = await thread('保留事项');
+    const entry = await repo.recordEntry({ content: '原进展', threadIds: [owner.id],
+      attachments: [{ name: '原附件.txt', blob: new Blob(['保留原附件'], { type: 'text/plain' }) }] });
+    const attachment = repo.dump({ includeBlobs: true }).attachments[0];
+    const read = await assistantAction('get_records', { kind: 'attachments', thread_id: owner.id });
+    equal(read.records.length, 1);
+    assert(!Object.hasOwn(read.records[0], 'blob') && !Object.hasOwn(read.records[0], 'data_base64'));
+    await assistantAction('update_entry', { id: entry.id, patch: { content: '修订后的进展' } });
+    equal(await repo.dump({ includeBlobs: true }).attachments[0].blob.text(), await attachment.blob.text());
+    const cancelled = assistantAction('delete_entry', { id: entry.id });
+    await waitFor(() => !!document.querySelector('.sheet'));
+    button(document.querySelector('.sheet'), '取消').click();
+    assert((await cancelled).cancelled);
+    equal(repo.entriesOfThread(owner.id).length, 1);
+    const deleting = assistantAction('delete_entry', { id: entry.id });
+    await waitFor(() => !!document.querySelector('.sheet'));
+    button(document.querySelector('.sheet'), '删除').click();
+    assert((await deleting).ok);
+    equal(repo.entriesOfThread(owner.id).length, 0);
+    equal(repo.dump().attachments.length, 0);
+    equal(repo.getThread(owner.id).title, '保留事项');
+  });
   await test('空库首页能渲染，首次建立后留在首页', async () => {
     mount(await home());
     assert(document.querySelector('.project-list').hidden);

@@ -18,6 +18,11 @@ from threading import Condition
 import time
 from urllib.parse import parse_qs, urlsplit
 
+if __package__:
+    from .assistant_service import Assistant, AssistantError
+else:
+    from assistant_service import Assistant, AssistantError
+
 
 API = "/api/shixian/"
 COOKIE = "__Secure-shixianSession"
@@ -434,6 +439,17 @@ class Handler(BaseHTTPRequestHandler):
                 raise RequestError(405, "method")
             self.stream_revisions(self.require_session())
             return
+        if path == API + "assistant":
+            self.require_session()
+            if self.command == "GET":
+                self.reply(200, self.server.assistant.public_settings())
+            elif self.command == "PUT":
+                self.reply(200, self.server.assistant.configure(self.json_body(4096)))
+            elif self.command == "POST":
+                self.assistant_chat(self.json_body(2 * 1024 * 1024))
+            else:
+                raise RequestError(405, "method")
+            return
         if path != API + "snapshot":
             raise RequestError(404, "not_found")
         self.require_session()
@@ -466,10 +482,34 @@ class Handler(BaseHTTPRequestHandler):
         else:
             raise RequestError(405, "method")
 
+    def assistant_chat(self, request):
+        revision, data = self.server.store.read(None, None)
+        events = iter(self.server.assistant.stream(request.get("messages"), data["snapshot"], revision,
+                                                 final_only=request.get("final_only") is True))
+        first = next(events)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "private, no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+        def send(event):
+            self.wfile.write((json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8"))
+            self.wfile.flush()
+
+        try:
+            send(first)
+            for event in events:
+                send(event)
+        except AssistantError as error:
+            send({"error": error.code})
+        finally:
+            events.close()
+
     def handle_request(self):
         try:
             self.dispatch()
-        except RequestError as error:
+        except (RequestError, AssistantError) as error:
             self.reply(error.status, {"error": error.code})
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             pass
@@ -486,6 +526,7 @@ def main():
     parser.add_argument("--origin", required=True)
     parser.add_argument("--database", type=Path)
     parser.add_argument("--account", type=Path)
+    parser.add_argument("--assistant-config", type=Path)
     options = parser.parse_args()
     database = options.database or Path(os.environ["STATE_DIRECTORY"]) / "records.sqlite3"
     account = options.account or Path(os.environ["CREDENTIALS_DIRECTORY"]) / "account"
@@ -493,6 +534,7 @@ def main():
         server.origin = options.origin
         server.account = json.loads(account.read_text(encoding="utf-8"))
         server.store = Store(database)
+        server.assistant = Assistant(options.assistant_config or database.parent / "assistant.json")
         server.serve_forever()
 
 

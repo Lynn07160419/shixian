@@ -3,7 +3,7 @@ import * as repo from '../repo.js';
 
 export function confirmThreadDeletion(id) { return confirmThreadsDeletion([id]); }
 
-export async function confirmThreadsDeletion(threadIds) {
+export async function confirmThreadsDeletion(threadIds, { expectedRevision } = {}) {
   try {
     const impact = repo.threadDeletionImpact(threadIds);
     const { targets, ids, orphaned, todos, files } = impact;
@@ -26,7 +26,7 @@ export async function confirmThreadsDeletion(threadIds) {
       message,
       confirmText: '删除', danger: true,
       onConfirm: async () => {
-        try { return await repo.deleteThreads(threadIds, impact); }
+        try { return await repo.deleteThreads(threadIds, impact, { expectedRevision }); }
         catch (error) {
           await repo.load().catch(() => {});
           throw error;

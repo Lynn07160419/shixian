@@ -8,6 +8,7 @@ import { inspectBackup, prepareBackup, serializeBackup } from '../backup.js';
 import * as repo from '../repo.js';
 import { topbar, bindStickyTopbar } from '../components/topbar.js';
 import { sharedMode, signOut } from '../sync.js';
+import { assistantSettings } from '../components/assistant-settings.js';
 
 export async function render() {
   const page = el('div');
@@ -26,6 +27,9 @@ export async function render() {
 
   const s = await repo.stats();
 
+  if (sharedMode) body.appendChild(section('智能对话', [
+      row('Hy4 flash', '通过对话查看安排，新增、修改和整理事线。', '模型设置', () => assistantSettings()),
+  ]));
   body.append(
     statStrip(s),
     section('备份', [

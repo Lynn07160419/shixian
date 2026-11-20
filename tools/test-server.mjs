@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 const target = await mkdtemp(join(tmpdir(), 'shixian-regression-'));
-for (const name of ['src', 'tests', 'dev-server.py']) await cp(resolve(name), join(target, name), { recursive: true });
+for (const name of ['src', 'tests', 'server', 'dev-server.py']) await cp(resolve(name), join(target, name), { recursive: true });
 const databaseFile = join(target, 'src/db.js');
 const source = await readFile(databaseFile, 'utf8');
 await writeFile(databaseFile, source.replace("const DB_NAME = 'shixian';", `const DB_NAME = 'shixian-test-${randomUUID()}';`));
