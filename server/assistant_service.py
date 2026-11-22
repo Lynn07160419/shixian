@@ -18,6 +18,8 @@ DEFAULT_MODEL = "hy4-flash"
 TOOLS = json.loads(Path(__file__).with_name("assistant-tools.json").read_text(encoding="utf-8"))
 TOOL_NAMES = {tool["function"]["name"] for tool in TOOLS}
 MAX_REPLY = 512 * 1024
+SHANGHAI = ZoneInfo("Asia/Shanghai")
+WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
 
 
 INSTRUCTIONS = """你是用户自己的事线助手，使用简洁、自然的中文协助安排和处理事情。
@@ -30,6 +32,13 @@ INSTRUCTIONS = """你是用户自己的事线助手，使用简洁、自然的�
 资料分批展示，counts 是总数。需要进一步查阅时使用 get_records，并继续读取 next_offset。
 事项仅支持主事项和子事线两层。主事项状态由子事线汇总，整件完结用 complete_thread。
 日期按 Asia/Shanghai，due_date 是 YYYY-MM-DD，occurred_at 使用含时区的 ISO 时间。
+本轮系统消息中的 today、weekday 和 now 是当前日期与时间的唯一基准，每轮都会更新。
+历史对话里的“今天”“明天”和“周五”属于当时的语境，不能沿用为本轮日期；
+标为发送日期未记录的旧消息也不能当作今天的消息。用户明确指定其他日期时按指定日期查询。
+today_schedule 只包含今天已确认保存的安排，null 表示今天没有已确认的安排表。
+其他日期的安排和历史聊天中的建议不能说成今天已定的安排，也不自动顺延到今天。
+回答“今天做什么”时先简短说明今天的具体日期和星期，再按当前资料给出建议。
+回复不复述内部时间标注；需要提及旧安排时直接注明它所属的日期。
 “今天做什么”先列逾期和今天到期的未完成待办，再结合事项截止日、等回复状态和近期进展
 给出少量下一步。区分明确到期的任务和你的建议，无日期的待办不能说今天到期。
 保留用户原文和事实，不臆造进展、期限或完成情况。建议先给用户看，接受后再创建待办。
@@ -85,12 +94,30 @@ def tool_calls(value):
     return result
 
 
-def conversation(messages):
+def clock_label(now):
+    now = now.astimezone(SHANGHAI)
+    return f"北京时间 {now.isoformat(timespec='seconds')}（{WEEKDAYS[now.weekday()]}）"
+
+
+def historical_time(value):
+    if isinstance(value, str) and len(value) <= 50:
+        try:
+            sent = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if sent.tzinfo is not None:
+                return "发送于" + clock_label(sent)
+        except (ValueError, OverflowError):
+            pass
+    return "发送日期未记录，不代表今天"
+
+
+def conversation(messages, *, now=None):
     if not isinstance(messages, list) or not 1 <= len(messages) <= 300:
         raise AssistantError(400, "conversation")
     result = []
     pending = set()
-    for message in messages:
+    latest_user = next((i for i in range(len(messages) - 1, -1, -1)
+                        if isinstance(messages[i], dict) and messages[i].get("role") == "user"), None)
+    for index, message in enumerate(messages):
         if not isinstance(message, dict):
             raise AssistantError(400, "conversation")
         role, content = message.get("role"), message.get("content")
@@ -101,6 +128,10 @@ def conversation(messages):
         item = {"role": role, "content": content or ""}
         if role == "user" and (not item["content"].strip() or len(item["content"]) > 12000):
             raise AssistantError(400, "conversation")
+        if role == "user" and now is not None:
+            context = ("本轮用户消息；本次回复时" + clock_label(now) if index == latest_user
+                       else "历史用户消息；" + historical_time(message.get("sent_at")))
+            item["content"] = f"【{context}】\n" + item["content"]
         if role == "tool":
             key = message.get("tool_call_id")
             if key not in pending:
@@ -126,7 +157,9 @@ def conversation(messages):
     return result
 
 
-def workspace(snapshot):
+def workspace(snapshot, *, now=None):
+    now = (now or datetime.now(SHANGHAI)).astimezone(SHANGHAI)
+    today = now.date().isoformat()
     threads = snapshot["threads"]
     children = {}
     for thread in threads:
@@ -148,8 +181,12 @@ def workspace(snapshot):
     todos = sorted((row for row in snapshot["todos"] if not row["done"]),
                    key=lambda row: (row.get("due_date") or "9999", row["id"]))
     return {
-        "now": datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds"),
+        "now": now.isoformat(timespec="seconds"),
+        "today": today,
+        "weekday": WEEKDAYS[now.weekday()],
         "timezone": "Asia/Shanghai",
+        "today_schedule": next(({key: row[key] for key in ("id", "date", "title", "items")}
+                                for row in snapshot.get("schedules", []) if row["date"] == today), None),
         "counts": {key: len(snapshot[key]) for key in ("threads", "todos", "entries", "attachments")},
         "threads": [brief_thread(row) for row in threads[:300]],
         "open_todos": [{key: row.get(key) for key in ("id", "title", "thread_id", "due_date", "done")}
@@ -248,11 +285,12 @@ class Assistant:
 
     def stream(self, messages, snapshot, revision, final_only=False):
         config = self.settings()
+        now = datetime.now(SHANGHAI)
         payload = {
             "model": config["model"], "stream": True, "max_tokens": 4096,
-            "messages": [{"role": "system", "content": INSTRUCTIONS},
-                         {"role": "system", "content": "当前事线资料\n" + json.dumps(workspace(snapshot), ensure_ascii=False)}]
-                        + conversation(messages),
+            "messages": [{"role": "system", "content": INSTRUCTIONS + "\n本轮时间基准：" + clock_label(now)},
+                         {"role": "system", "content": "当前事线资料\n" + json.dumps(workspace(snapshot, now=now), ensure_ascii=False)}]
+                        + conversation(messages, now=now),
             "tools": TOOLS, "tool_choice": "none" if final_only else "auto",
         }
         if config["model"].startswith("hy"):

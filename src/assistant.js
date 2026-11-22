@@ -127,7 +127,7 @@ export async function sendChat(text) {
   const content = text.trim();
   if (!content || content.length > 12000 || chat.busy) return;
   if (!chat.config?.configured) throw new Error(errors.assistant_not_configured);
-  chat.messages.push({ role: 'user', content });
+  chat.messages.push({ role: 'user', content, sent_at: new Date().toISOString() });
   chat.draft = '';
   save();
   return continueChat();

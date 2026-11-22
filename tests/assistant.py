@@ -3,9 +3,11 @@ import json
 import stat
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
-from server.assistant_service import Assistant, AssistantError, conversation
+from server.assistant_service import Assistant, AssistantError, conversation, workspace
 
 
 class Provider:
@@ -67,6 +69,71 @@ class AssistantTests(unittest.TestCase):
         self.assertNotIn("fixture-secret-key", json.dumps(request))
         context = json.loads(request["messages"][1]["content"].split("\n", 1)[1])
         self.assertEqual(context["timezone"], "Asia/Shanghai")
+
+    def test_reusing_friday_chat_refreshes_the_date_after_shanghai_midnight(self):
+        self.assistant.opener = Provider(stream([
+            {"choices": [{"delta": {"content": "今天重新安排。"}, "finish_reason": "stop"}]},
+        ]))
+        snapshot = {key: [] for key in ("threads", "entries", "links", "todos", "attachments")}
+        snapshot["schedules"] = [{"id": 1, "date": "2026-11-20", "title": "周五的安排", "items": [
+            {"time": "14:00–17:00", "text": "周五提交材料", "done": False},
+        ]}]
+        messages = [
+            {"role": "user", "content": "今天下午提交材料", "sent_at": "2026-11-20T04:00:00Z"},
+            {"role": "assistant", "content": "今天按周五安排提交材料。"},
+            {"role": "user", "content": "今天要干什么"},
+        ]
+        for instant, day, weekday in [("2026-11-21T16:01:00+00:00", "2026-11-22", "星期日"),
+                                      ("2026-11-22T16:01:00+00:00", "2026-11-23", "星期一")]:
+            with self.subTest(day=day), patch("server.assistant_service.datetime", wraps=datetime) as clock:
+                clock.now.return_value = datetime.fromisoformat(instant)
+                list(self.assistant.stream(messages, snapshot, 9))
+                request = self.assistant.opener.requests[-1]
+                context = json.loads(request["messages"][1]["content"].split("\n", 1)[1])
+                self.assertEqual(context["today"], day)
+                self.assertEqual(context["weekday"], weekday)
+                self.assertIsNone(context["today_schedule"])
+                self.assertEqual(context["schedules"][0]["date"], "2026-11-20")
+                self.assertIn(day, request["messages"][0]["content"])
+                self.assertIn("2026-11-20T12:00:00+08:00（星期五）", request["messages"][2]["content"])
+                self.assertIn("本轮用户消息", request["messages"][-1]["content"])
+                self.assertIn(day, request["messages"][-1]["content"])
+        self.assertEqual(messages[-1]["content"], "今天要干什么")
+
+    def test_today_schedule_is_matched_by_date_without_removing_history(self):
+        snapshot = {key: [] for key in ("threads", "entries", "links", "todos", "attachments")}
+        friday = {"id": 1, "date": "2026-11-20", "title": "周五", "items": []}
+        sunday = {"id": 2, "date": "2026-11-22", "title": "周日", "items": [
+            {"time": "下午", "text": "周日整理", "done": False},
+        ]}
+        monday = {"id": 3, "date": "2026-11-23", "title": "周一", "items": []}
+        snapshot["schedules"] = [friday, monday, sunday]
+        original = json.dumps(snapshot)
+        context = workspace(snapshot, now=datetime.fromisoformat("2026-11-21T16:00:00+00:00"))
+        self.assertEqual(context["today_schedule"], sunday)
+        self.assertEqual(len(context["schedules"]), 3)
+        self.assertEqual(json.dumps(snapshot), original)
+
+    def test_legacy_chats_and_tool_continuations_keep_date_context_and_valid_tool_pairs(self):
+        now = datetime.fromisoformat("2026-11-22T12:00:00+08:00")
+        call = {"id": "call-date", "type": "function", "function": {
+            "name": "get_schedules", "arguments": '{"date":"2026-11-20"}',
+        }}
+        for sent_at in [None, "invalid", "9999-12-31T23:59:59-12:00"]:
+            with self.subTest(sent_at=sent_at):
+                messages = [
+                    {"role": "user", "content": "今天按这个安排", "sent_at": sent_at},
+                    {"role": "assistant", "content": "安排已保存。"},
+                    {"role": "user", "content": "今天要干什么", "sent_at": "2000-01-01T00:00:00Z"},
+                    {"role": "assistant", "content": "", "tool_calls": [call]},
+                    {"role": "tool", "tool_call_id": "call-date", "content": '{"schedules":[]}'},
+                ]
+                result = conversation(messages, now=now)
+                self.assertIn("发送日期未记录，不代表今天", result[0]["content"])
+                self.assertIn("2026-11-22", result[2]["content"])
+                self.assertNotIn("2000-01-01", result[2]["content"])
+                self.assertEqual(result[3:], messages[3:])
+                self.assertEqual([row["role"] for row in result], [row["role"] for row in messages])
 
     def test_incomplete_replies_and_injected_system_messages_cannot_produce_executable_actions(self):
         self.assistant.opener = Provider(stream([
