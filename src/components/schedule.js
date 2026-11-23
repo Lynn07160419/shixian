@@ -3,7 +3,7 @@ import { sheet } from '../ui.js';
 import { followLink } from '../router.js';
 import * as repo from '../repo.js';
 import { validateSchedule } from '../schedule-data.js';
-import { ensureScheduleAvailable } from '../study.js';
+import { ensureScheduleAvailable, checkSchedule, ScheduleConflict } from '../study.js';
 
 export function scheduleTable(schedule, { interactive = false, onChange } = {}) {
   const body = el('tbody');
@@ -35,7 +35,7 @@ export function confirmSchedule(draft) {
   const reviewedVersion = repo.scheduleOn(draft.date)?.updated_at || null;
   const preview = { ...draft, items: draft.items.map((item) => ({ ...item, done: false })) };
   validateSchedule(preview);
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let settled = false;
     let saving = false;
     const finish = (value) => { if (!settled) { settled = true; resolve(value); } };
@@ -60,6 +60,19 @@ export function confirmSchedule(draft) {
         finish(saved);
         dialog.close();
       } catch (failure) {
+        if (failure.code === 'schedule_conflict') {
+          if (!failure.outcome) {
+            try {
+              const latest = await checkSchedule(draft);
+              failure = new ScheduleConflict(draft, { ...latest, conflicts: latest.conflicts.length ? latest.conflicts : [{ index: 0, error: failure.message }] });
+            } catch (unavailable) { error.textContent = unavailable.message; return; }
+          }
+          settled = true;
+          reject(failure);
+          saving = false;
+          dialog.close();
+          return;
+        }
         error.textContent = failure.message;
       } finally {
         saving = false;

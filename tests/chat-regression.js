@@ -1,0 +1,134 @@
+import * as repo from '../src/repo.js';
+import { chat, sendChat, continueChat, newChat } from '../src/assistant.js';
+import { render, destroy } from '../src/pages/assistant.js';
+import { closeSheets } from '../src/ui.js';
+
+if (location.port !== '5189') throw new Error('仅允许在独立回归测试站运行。');
+const nativeFetch = window.fetch.bind(window);
+const tools = await (await nativeFetch('../server/assistant-tools.json')).json();
+const assert = (value, message = '断言失败') => { if (!value) throw new Error(message); };
+const wait = async (check) => { for (let i = 0; i < 200; i++) { if (check()) return; await new Promise(r => setTimeout(r, 15)); } throw new Error('等待超时'); };
+const results = [];
+const date = '2030-02-04';
+const busy = { date, title: '测试课程', start_time: '10:10', end_time: '12:00' };
+const snapshot = { app: 'shixian', version: 2, threads: [], entries: [], links: [], todos: [], attachments: [], schedules: [], sequences: {} };
+let revision = 0, mode = '', posts = [], checks = 0, writes = 0;
+const plan = (time) => ({ date, title: '测试安排', items: [{ time, text: '整理测试资料' }] });
+const reply = (message) => new Response(JSON.stringify({ message: { role: 'assistant', ...message }, revision }) + '\n', { headers: { 'Content-Type': 'application/x-ndjson' } });
+const proposed = (time, id) => reply({ content: '', tool_calls: [{ id: 'plan-' + id, type: 'function', function: { name: 'propose_schedule', arguments: JSON.stringify(plan(time)) } }] });
+const cancel = () => [...document.querySelectorAll('.sheet button')].find(button => button.textContent === '再调整').click();
+const confirm = () => [...document.querySelectorAll('.sheet button')].find(button => button.textContent === '就按这个安排').click();
+
+window.fetch = async (resource, options = {}) => {
+  const path = new URL(resource, location.href).pathname;
+  const method = options.method || 'GET';
+  if (!path.startsWith('/api/shixian/')) return nativeFetch(resource, options);
+  if (path.endsWith('/snapshot')) {
+    assert(method === 'GET', '测试不应写入任何记录');
+    return Response.json({ snapshot, revision });
+  }
+  if (path.endsWith('/assistant')) {
+    if (method === 'GET') return Response.json({ configured: true, tools });
+    assert(method === 'POST');
+    const body = JSON.parse(options.body); posts.push(body);
+    const index = posts.length;
+    if (mode === 'legacy') return reply({ content: '已经重新查看当前记录，可以继续拟定安排。' });
+    if (mode === 'raw') return reply({ content: '<tool_calls:6124c78e><arg_value:6124c78e>private</arg_value:6124c78e></tool_calls:6124c78e>' });
+    if (index === 1) return proposed(mode === 'confirmation' || mode === 'cancel' ? '12:00–13:00' : '10:30–11:30', index);
+    if (mode === 'bounded' && index <= 3) return proposed('10:30–11:30', index);
+    if (mode === 'blocked' && index === 2) return reply({ content: '', tool_calls: [{ id: 'blocked-delete', type: 'function', function: { name: 'delete_course', arguments: JSON.stringify({ id: 'a'.repeat(32), version: 1, scope: 'all' }) } }] });
+    if ((mode === 'recover' || mode === 'confirmation') && index === 2) return proposed(mode === 'confirmation' ? '13:00–14:00' : '12:00–13:00', index);
+    assert(body.final_only, '取消或停止后仍启用了工具');
+    return reply({ content: '这份安排没有保存，可以继续调整。' });
+  }
+  if (path.endsWith('/study/check-schedule')) {
+    checks++;
+    const draft = JSON.parse(options.body);
+    const overlap = mode === 'confirmation' && checks >= 2 ? { ...busy, start_time: '12:00', end_time: '13:00' } : busy;
+    const conflict = draft.items[0].time === '10:30–11:30' || mode === 'confirmation' && checks === 2;
+    return Response.json({ connected: true, events: [overlap], conflicts: conflict ? [{ index: 0, error: '时间冲突', events: [overlap] }] : [] });
+  }
+  if (method !== 'GET') writes++;
+  throw new Error('不允许访问非测试接口：' + path);
+};
+
+async function test(name, scenario, run) {
+  const line = document.createElement('li'); document.getElementById('results').append(line);
+  try {
+    destroy(); closeSheets(); newChat(); mode = scenario; posts = []; checks = 0; writes = 0; revision++;
+    await repo.load();
+    document.getElementById('app').replaceChildren(await render());
+    await wait(() => chat.config?.configured);
+    await run();
+    assert(writes === 0 && !snapshot.schedules.length, '改变了原有记录');
+    results.push(true); line.textContent = '通过 · ' + name;
+  } catch (error) { results.push(false); line.textContent = '失败 · ' + name + '：' + error.message; line.className = 'fail'; }
+}
+
+await test('课表冲突后保留工具能力，自动生成可确认的新版安排', 'recover', async () => {
+  const pending = sendChat('安排一张时间表');
+  await wait(() => document.querySelector('.sheet .schedule-table')?.textContent.includes('12:00–13:00'));
+  assert(posts.length === 2 && posts[1].final_only === false);
+  const conflict = JSON.parse(posts[1].messages.at(-1).content);
+  assert(conflict.retryable && conflict.busy_times[0].title === '测试课程');
+  assert(!document.querySelector('.assistant-result[data-result="error"]'));
+  cancel(); await pending;
+  assert(posts[2].final_only && !chat.error);
+});
+
+await test('连续冲突只自动重排两次，不陷入循环', 'bounded', async () => {
+  await sendChat('安排一张时间表');
+  assert(posts.length === 4);
+  assert(posts.slice(0, 3).every(post => post.final_only === false) && posts[3].final_only);
+  const outcome = JSON.parse(posts[3].messages.at(-1).content);
+  assert(outcome.retryable === false && outcome.error.includes('仍有时间冲突'));
+});
+
+await test('确认时课表更新会重排，并重新等待用户确认', 'confirmation', async () => {
+  const pending = sendChat('安排一张时间表');
+  await wait(() => !!document.querySelector('.sheet .schedule-table'));
+  confirm();
+  await wait(() => document.querySelector('.sheet .schedule-table')?.textContent.includes('13:00–14:00'));
+  assert(posts[1].final_only === false);
+  assert(JSON.parse(posts[1].messages.at(-1).content).busy_times[0].start_time === '12:00');
+  cancel(); await pending;
+});
+
+await test('自动重排不能通过删除课表来消除冲突', 'blocked', async () => {
+  await sendChat('安排一张时间表');
+  assert(posts.length === 3 && posts[2].final_only);
+  assert(JSON.parse(posts[2].messages.at(-1).content).error.includes('其他课表和记录没有改动'));
+  assert(!document.querySelector('.sheet'));
+});
+
+await test('主动取消保持停止，不继续创建另一份预览', 'cancel', async () => {
+  const pending = sendChat('安排一张时间表');
+  await wait(() => !!document.querySelector('.sheet .schedule-table'));
+  cancel(); await pending;
+  assert(posts.length === 2 && posts[1].final_only);
+});
+
+await test('旧版异常回复隐藏内部指令，继续时保留历史并重新处理', 'legacy', async () => {
+  const raw = '<tool_calls:6124c78e><arg_value:6124c78e>private</arg_value:6124c78e></tool_calls:6124c78e>';
+  chat.messages = [{ role: 'user', content: '安排一张时间表' }, { role: 'assistant', content: raw }];
+  chat.error = '这份安排没有生成完成，可以继续回复重新整理。';
+  destroy(); document.getElementById('app').replaceChildren(await render());
+  assert(!document.querySelector('.assistant-log').textContent.includes('tool_calls'));
+  assert(!document.querySelector('.assistant-log').textContent.includes('private'));
+  await continueChat();
+  assert(posts[0].messages.at(-1).role === 'user');
+  assert(chat.messages[1].content === raw && !chat.error);
+});
+
+await test('异常正文不能变成可执行指令，也不会出现在网页中', 'raw', async () => {
+  await sendChat('安排一张时间表');
+  assert(chat.error.includes('没有生成完成'));
+  assert(!document.querySelector('.assistant-log').textContent.includes('tool_calls'));
+  assert(chat.messages.length === 1);
+});
+
+destroy();
+const passed = results.filter(Boolean).length;
+const summary = document.getElementById('summary');
+summary.textContent = `${passed} / ${results.length} 通过`;
+summary.dataset.status = passed === results.length ? 'passed' : 'failed';

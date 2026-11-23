@@ -4,6 +4,7 @@ import { topbar, bindStickyTopbar } from '../components/topbar.js';
 import { assistantSettings } from '../components/assistant-settings.js';
 import { chat, watchChat, setChatDraft, sendChat, continueChat, stopChat, newChat, readAssistantConfig } from '../assistant.js';
 import { scheduleTable } from '../components/schedule.js';
+import { assistantText } from '../assistant-protocol.js';
 
 let disconnect = null;
 
@@ -117,6 +118,7 @@ export async function render() {
       if (message.role === 'tool') {
         let result;
         try { result = JSON.parse(message.content); } catch { continue; }
+        if (result.retryable) continue;
         if (!result.summary && !result.error) continue;
         const row = el('div', { class: 'assistant-result', dataset: { result: result.ok ? 'success' : result.cancelled ? 'cancelled' : 'error' } });
         row.appendChild(result.ok && result.path
@@ -129,10 +131,10 @@ export async function render() {
         ]));
       } else if (message.content?.trim()) {
         log.appendChild(el('article', { class: `assistant-message assistant-message--${message.role}`,
-          'aria-label': message.role === 'user' ? '你' : '事线助手' }, [richText(message.content)]));
+          'aria-label': message.role === 'user' ? '你' : '事线助手' }, [richText(message.role === 'assistant' ? assistantText(message.content) : message.content)]));
       }
     }
-    if (chat.partial) log.appendChild(el('article', { class: 'assistant-message assistant-message--assistant' }, [richText(chat.partial)]));
+    if (chat.partial) log.appendChild(el('article', { class: 'assistant-message assistant-message--assistant' }, [richText(assistantText(chat.partial, { partial: true }))]));
     if (input.value !== chat.draft) input.value = chat.draft;
     sync();
     fit();

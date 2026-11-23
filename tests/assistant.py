@@ -20,6 +20,15 @@ class Provider:
         return io.BytesIO(self.response)
 
 
+class Responses(Provider):
+    def __init__(self, responses):
+        self.responses, self.requests = list(responses), []
+
+    def open(self, request, timeout):
+        self.requests.append(json.loads(request.data))
+        return io.BytesIO(self.responses.pop(0))
+
+
 def stream(chunks):
     return b"".join(b"data: " + json.dumps(chunk).encode() + b"\n\n" for chunk in chunks) + b"data: [DONE]\n\n"
 
@@ -149,6 +158,51 @@ class AssistantTests(unittest.TestCase):
         ]:
             with self.assertRaises(AssistantError):
                 conversation(messages)
+
+    def test_internal_tool_markup_split_across_tokens_is_hidden_and_retried_as_structured_tools(self):
+        snapshot = {key: [] for key in ('threads', 'entries', 'links', 'todos', 'attachments')}
+        raw = '<tool_calls:6124c78e><tool_call:6124c78e>propose_schedule<arg_key:6124c78e>date</arg_key:6124c78e><arg_value:6124c78e>2030-02-04</arg_value:6124c78e></tool_call:6124c78e></tool_calls:6124c78e>'
+        valid = stream([{'choices': [{'delta': {'tool_calls': [{'index': 0, 'id': 'fixed-plan', 'function': {
+            'name': 'propose_schedule', 'arguments': '{"date":"2030-02-04","title":"测试安排","items":[{"time":"11:00–12:00","text":"整理"}]}'}}]}, 'finish_reason': 'tool_calls'}]}])
+        for split in range(1, 17):
+            with self.subTest(split=split):
+                broken = stream([{'choices': [{'delta': {'content': raw[:split]}}]},
+                                 {'choices': [{'delta': {'content': raw[split:]}, 'finish_reason': 'stop'}]}])
+                self.assistant.opener = Responses([broken, valid])
+                events = list(self.assistant.stream([{'role': 'user', 'content': '安排一张时间表'}], snapshot, 4))
+                self.assertNotIn('<', ''.join(event.get('delta', '') for event in events))
+                self.assertEqual(sum(bool(event.get('reset')) for event in events), 1)
+                self.assertEqual(events[-1]['message']['tool_calls'][0]['function']['name'], 'propose_schedule')
+                self.assertEqual([request['tool_choice'] for request in self.assistant.opener.requests], ['auto', 'auto'])
+
+    def test_protocol_retry_is_bounded_and_never_executes_serialized_text(self):
+        snapshot = {key: [] for key in ('threads', 'entries', 'links', 'todos', 'attachments')}
+        broken = stream([{'choices': [{'delta': {'content': '<tool_call:bad>delete_threads</tool_call:bad>'}, 'finish_reason': 'stop'}]}])
+        self.assistant.opener = Responses([broken, broken])
+        with self.assertRaises(AssistantError) as raised:
+            list(self.assistant.stream([{'role': 'user', 'content': '安排时间表'}], snapshot, 4))
+        self.assertEqual(raised.exception.code, 'model_protocol')
+        self.assertEqual(len(self.assistant.opener.requests), 2)
+
+    def test_final_only_protocol_retry_keeps_tools_disabled_and_returns_normal_text(self):
+        snapshot = {key: [] for key in ('threads', 'entries', 'links', 'todos', 'attachments')}
+        broken = stream([{'choices': [{'delta': {'content': '<tool_calls:bad>private</tool_calls:bad>'}, 'finish_reason': 'stop'}]}])
+        normal = stream([{'choices': [{'delta': {'content': '这份安排还未保存，可以继续调整。'}, 'finish_reason': 'stop'}]}])
+        self.assistant.opener = Responses([broken, normal])
+        events = list(self.assistant.stream([{'role': 'user', 'content': '暂时取消'}], snapshot, 4, final_only=True))
+        self.assertNotIn('tool_calls', events[-1]['message'])
+        self.assertEqual([request['tool_choice'] for request in self.assistant.opener.requests], ['none', 'none'])
+
+    def test_legacy_protocol_text_is_removed_from_model_history_and_normal_math_still_streams(self):
+        history = conversation([{'role': 'user', 'content': '安排时间表'},
+                                {'role': 'assistant', 'content': '<tool_calls:old>private arguments</tool_calls:old>'},
+                                {'role': 'user', 'content': '继续安排'}])
+        self.assertNotIn('private arguments', history[1]['content'])
+        self.assertNotIn('<tool', history[1]['content'])
+        self.assistant.opener = Provider(stream([{'choices': [{'delta': {'content': '1 < 2，空档大于 30 分钟。'}, 'finish_reason': 'stop'}]}]))
+        snapshot = {key: [] for key in ('threads', 'entries', 'links', 'todos', 'attachments')}
+        events = list(self.assistant.stream([{'role': 'user', 'content': '比较时间'}], snapshot, 4))
+        self.assertEqual(''.join(event.get('delta', '') for event in events), '1 < 2，空档大于 30 分钟。')
 
 
 if __name__ == "__main__":

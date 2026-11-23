@@ -20,6 +20,9 @@ TOOL_NAMES = {tool["function"]["name"] for tool in TOOLS}
 MAX_REPLY = 512 * 1024
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
+PROTOCOL_TAG = re.compile(r'<\/?(?:tool_calls?|arg_(?:key|value))(?=[:>\s]|$)', re.I)
+PROTOCOL_PREFIXES = ('<tool_calls', '</tool_calls', '<tool_call', '</tool_call',
+                     '<arg_key', '</arg_key', '<arg_value', '</arg_value')
 
 
 INSTRUCTIONS = """你是用户自己的事线助手，使用简洁、自然的中文协助安排和处理事情。
@@ -53,6 +56,8 @@ today_schedule 只包含今天已确认保存的安排，null 表示今天没有
 study_calendar 是去哪儿自习的实时课表，课程和用户录入的有事时间都属于占用，不能安排其他任务。
 排任意日期前用 get_timetable 查询目标日期，跳过所有占用时间；有占用的日期，每项安排须用 HH:mm–HH:mm 写明起止时间。
 不要把课程重复列成要新做的任务。查不到课表时如实说明，不能声称已避开上课时间。
+propose_schedule 返回 retryable 的时间冲突时，依据 busy_times 重新排空闲时段，再次调用 propose_schedule。
+不得为消除冲突而修改或删除课表，也不能把已有课程或值班时间重复列入安排条目。
 课表由 create_course、update_course、delete_course 修改，两平台共享同一份。不能猜课程编号或版本，先读取 get_timetable。
 课表资料中的 course_count、event_count 是总数，需要查看更多时用 get_timetable 并按 next_offset 继续读取。
 修改和删除须区分 one（本次）、future（本次及以后）、all（整个系列），指代不清时先问用户。
@@ -66,6 +71,27 @@ class AssistantError(Exception):
         super().__init__(code)
         self.status = status
         self.code = code
+
+
+class VisibleStream:
+    """Keep incomplete reserved tags off the wire, even across token boundaries."""
+    def __init__(self):
+        self.pending = ''
+
+    def feed(self, text):
+        self.pending += text
+        if PROTOCOL_TAG.search(self.pending):
+            raise AssistantError(502, 'model_protocol')
+        start = self.pending.rfind('<')
+        if start >= 0 and any(prefix.startswith(self.pending[start:].lower()) for prefix in PROTOCOL_PREFIXES):
+            visible, self.pending = self.pending[:start], self.pending[start:]
+        else:
+            visible, self.pending = self.pending, ''
+        return visible
+
+    def finish(self):
+        if self.pending:
+            raise AssistantError(502, 'model_protocol')
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -146,6 +172,8 @@ def conversation(messages, *, now=None):
             pending.remove(key)
             item["tool_call_id"] = key
         if role == "assistant":
+            if PROTOCOL_TAG.search(item['content']):
+                item['content'] = '上一条回复格式异常，没有执行其中以文字输出的工具指令。请继续依据当前记录处理用户的请求，不要重复成功的操作。'
             if message.get("tool_calls"):
                 item["tool_calls"] = tool_calls(message["tool_calls"])
                 pending = {call["id"] for call in item["tool_calls"]}
@@ -302,7 +330,22 @@ class Assistant:
         }
         if config["model"].startswith("hy"):
             payload["thinking"] = {"type": "disabled"}
+        for attempt in range(2):
+            try:
+                yield from self.reply_stream(config, payload, revision, final_only)
+                return
+            except AssistantError as error:
+                if error.code != 'model_protocol' or attempt:
+                    raise
+                yield {'reset': True}
+                instruction = ('本次只用自然语言解释结果，不调用工具。' if final_only else
+                               '需要生成预览或操作时必须使用响应中的标准 tool_calls 字段。')
+                payload['messages'][0] = {**payload['messages'][0], 'content': payload['messages'][0]['content'] +
+                    '\n上一轮回复格式异常。' + instruction + '正文不得包含 XML 工具标签、arg_key、arg_value 或工具调用序列化文本。'}
+
+    def reply_stream(self, config, payload, revision, final_only):
         message = {"role": "assistant", "content": ""}
+        visible = VisibleStream()
         calls = {}
         finish = None
         received = 0
@@ -326,8 +369,10 @@ class Assistant:
                     delta = choices[0].get("delta", {})
                     content = delta.get("content")
                     if content:
-                        message["content"] += content
-                        yield {"delta": content}
+                        text = visible.feed(content)
+                        message["content"] += text
+                        if text:
+                            yield {"delta": text}
                     if delta.get("reasoning_content"):
                         message["reasoning_content"] = message.get("reasoning_content", "") + delta["reasoning_content"]
                     for part in delta.get("tool_calls", []):
@@ -344,7 +389,8 @@ class Assistant:
                 raise AssistantError(502, "model_response") from None
             except (OSError, TimeoutError):
                 raise AssistantError(502, "model_unavailable") from None
-        if finish not in ("stop", "tool_calls") or not (message["content"].strip() or calls):
+        visible.finish()
+        if finish not in ("stop", "tool_calls") or not (message["content"].strip() or calls) or finish == 'tool_calls' and not calls:
             raise AssistantError(502, "model_response")
         if final_only and calls:
             raise AssistantError(502, "model_response")

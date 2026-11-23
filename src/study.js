@@ -31,12 +31,23 @@ export async function checkSchedule(draft) {
   return call('check-schedule', { method: 'POST', body: draft });
 }
 
-export async function ensureScheduleAvailable(draft) {
-  const result = await checkSchedule(draft);
-  if (result.conflicts.length) {
+export class ScheduleConflict extends Error {
+  constructor(draft, result) {
     const conflict = result.conflicts[0];
     const event = conflict.events?.[0];
-    throw new Error(event ? `请避开 ${event.start_time}–${event.end_time}「${event.title || '有事'}」，再调整这份安排。` : conflict.error);
+    super(event ? `请避开 ${event.start_time}–${event.end_time}「${event.title || '有事'}」，再调整这份安排。` : conflict.error);
+    this.code = 'schedule_conflict';
+    this.outcome = {
+      ok: false, retryable: true, code: this.code, error: this.message, date: draft.date,
+      busy_times: result.events.map(({ date, title, start_time, end_time }) => ({ date, title, start_time, end_time })),
+      conflicts: result.conflicts.map(({ index, error }) => ({ index, error })),
+      instruction: '课表保留不动。只重新安排空闲时段的事项，不能把课程或有事时间重复列入安排表；调整后再次调用 propose_schedule 供用户确认。',
+    };
   }
+}
+
+export async function ensureScheduleAvailable(draft) {
+  const result = await checkSchedule(draft);
+  if (result.conflicts.length) throw new ScheduleConflict(draft, result);
   return result;
 }

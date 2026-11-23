@@ -1,6 +1,7 @@
 import * as repo from './repo.js';
 import { SignInRequired, sharedMode, openSignIn } from './sync.js';
 import { ACTION_LABELS, executeAssistantTool } from './assistant-actions.js';
+import { hasProtocol } from './assistant-protocol.js';
 
 const storageKey = 'shixian:assistant:v1';
 const errors = {
@@ -12,6 +13,7 @@ const errors = {
   model_request: '模型没有接受这次请求，请检查接口地址和模型名称。',
   model_unavailable: '暂时连不上模型，可以稍后继续。',
   model_response: '这次模型回复不完整，可以继续重试。',
+  model_protocol: '这份安排没有生成完成，可以继续回复重新整理。',
   conversation: '这段对话暂时无法继续，请开启新对话。',
   conversation_large: '这段对话较长，请开启新对话继续处理。',
 };
@@ -34,6 +36,7 @@ try {
   if (chat.messages.length && chat.messages.at(-1).role !== 'assistant') {
     chat.error = '上次对话尚未完成。可以继续回复，或发送新消息核对当前记录。';
   }
+  if (chat.messages.at(-1)?.role === 'assistant' && hasProtocol(chat.messages.at(-1).content)) chat.error = errors.model_protocol;
 } catch { /* A new conversation can still run when session storage is unavailable. */ }
 
 function save() {
@@ -110,12 +113,14 @@ async function requestReply(finalOnly) {
         if (!line.trim()) continue;
         const event = JSON.parse(line);
         if (event.error) throw new Error(errors[event.error] || '模型回复中断，可以继续重试。');
+        if (event.reset) { chat.partial = ''; chat.activity = '正在重新整理回复…'; notify(); }
         if (event.delta) { chat.partial += event.delta; chat.activity = '正在回复…'; notify(); }
         if (event.message) result = event;
       }
       if (done) break;
     }
     if (!result || !Number.isSafeInteger(result.revision)) throw new Error(errors.model_response);
+    if (hasProtocol(result.message?.content)) throw new Error(errors.model_protocol);
     return result;
   } finally {
     clearTimeout(timer);
@@ -135,14 +140,21 @@ export async function sendChat(text) {
 
 export async function continueChat() {
   if (chat.busy || !chat.messages.length) return;
+  if (chat.messages.at(-1).role === 'assistant' && hasProtocol(chat.messages.at(-1).content)) {
+    chat.messages.push({ role: 'user', content: '请继续处理上一条尚未完成的请求，重新整理安排；不要重复已经成功的操作。', sent_at: new Date().toISOString() });
+    save();
+  }
   stopping = false;
   chat.busy = true;
   chat.error = '';
   let finalOnly = false;
+  let scheduleRetries = 0;
+  let repairingSchedule = false;
+  const repairTools = new Set(['get_timetable', 'get_schedules', 'get_records', 'propose_schedule']);
   notify();
   try {
     for (let round = 0; round < 13 && !stopping; round++) {
-      chat.activity = '正在查看事线…';
+      chat.activity = repairingSchedule ? '正在避开课表重新安排…' : '正在查看事线…';
       chat.partial = '';
       notify();
       const result = await requestReply(finalOnly || round === 12);
@@ -157,6 +169,9 @@ export async function continueChat() {
       for (const tool of calls) {
         let outcome;
         if (stopping || finalOnly) outcome = { ok: false, cancelled: true, error: '后续操作已停止。' };
+        else if (repairingSchedule && !repairTools.has(tool.function.name)) {
+          outcome = { ok: false, error: '正在调整安排，其他课表和记录没有改动。请先完成这份安排。' };
+        }
         else {
           chat.activity = `正在${ACTION_LABELS[tool.function.name] || '处理'}…`;
           notify();
@@ -167,9 +182,13 @@ export async function continueChat() {
               outcome = await executeAssistantTool(tool, chat.config.tools, { expectedRevision: revision });
               if (outcome.modified) revision = repo.revision();
             }
-          } catch (error) { outcome = { ok: false, error: error.message || '这次操作没有完成。' }; }
+          } catch (error) { outcome = error.code === 'schedule_conflict' ? error.outcome : { ok: false, error: error.message || '这次操作没有完成。' }; }
         }
-        finalOnly ||= !outcome.ok;
+        if (outcome.retryable && ++scheduleRetries <= 2) repairingSchedule = true;
+        else {
+          if (outcome.retryable) outcome = { ...outcome, retryable: false, error: '自动调整后仍有时间冲突。请补充可用时段，再继续安排；这份草案没有保存。' };
+          finalOnly ||= !outcome.ok;
+        }
         chat.messages.push({ role: 'tool', tool_call_id: tool.id, content: JSON.stringify(outcome) });
         save();
         notify();
