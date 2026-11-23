@@ -5,7 +5,7 @@ import { hasProtocol } from './assistant-protocol.js';
 
 const storageKey = 'shixian:assistant:v1';
 const errors = {
-  assistant_not_configured: '先连接模型，再开始对话。',
+  assistant_not_configured: '智能对话暂未启用。',
   assistant_config: '请检查接口地址、模型名称和 API Key。',
   assistant_storage: '模型配置暂时无法保存，请稍后重试。',
   model_credentials: 'API Key 未通过验证，请检查密钥或模型使用权限。',

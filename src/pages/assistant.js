@@ -1,7 +1,6 @@
 import { el, isComposing } from '../dom.js';
 import { followLink } from '../router.js';
 import { topbar, bindStickyTopbar } from '../components/topbar.js';
-import { assistantSettings } from '../components/assistant-settings.js';
 import { chat, watchChat, setChatDraft, sendChat, continueChat, stopChat, newChat, readAssistantConfig } from '../assistant.js';
 import { scheduleTable } from '../components/schedule.js';
 import { assistantText } from '../assistant-protocol.js';
@@ -50,11 +49,11 @@ export async function render() {
   const errorText = el('p', { role: 'alert' });
   const error = el('div', { class: 'assistant-error' }, [errorText, retry]);
   const start = el('button', { class: 'btn btn--primary', text: '看看今天要做什么', onClick: () => send('今天有什么事情需要做？请结合到期日和最新进展帮我安排。') });
-  const connect = el('button', { class: 'btn btn--primary', text: '连接模型', onClick: () => assistantSettings() });
+  const unavailable = el('p', { class: 'small muted', text: '智能对话暂未启用。', hidden: true });
   const welcome = el('div', { class: 'assistant-welcome' }, [
     el('h1', { text: '把手头的事聊清楚' }),
     el('p', { class: 'muted', text: '可以问今天先做什么，也可以直接说要新增、修改或删除哪些记录。' }),
-    start, connect,
+    start,
   ]);
   const input = el('textarea', {
     class: 'assistant-input', rows: 2, maxLength: 12000, placeholder: '问一问，或说说你要做的操作…',
@@ -79,8 +78,7 @@ export async function render() {
   ]);
   const dock = el('div', { class: 'dock assistant-dock' }, [composer]);
   const reset = el('button', { class: 'btn btn--sm', text: '新对话', onClick: () => { newChat(); input.value = ''; fit(); } });
-  const model = el('button', { class: 'btn btn--sm', text: '模型设置', onClick: () => assistantSettings() });
-  page.append(topbar({ back: true, title: '事线对话', actions: [reset, model] }), welcome, log, activity, error, dock);
+  page.append(topbar({ back: true, title: '事线对话', actions: [reset] }), welcome, unavailable, log, activity, error, dock);
   let scheduled = false;
   disconnect = watchChat(() => {
     if (scheduled) return;
@@ -95,7 +93,7 @@ export async function render() {
     stop.hidden = !chat.busy;
     sendButton.hidden = chat.busy;
     reset.hidden = !chat.messages.length;
-    reset.disabled = model.disabled = chat.busy;
+    reset.disabled = chat.busy;
     input.readOnly = chat.busy;
   }
   function fit() {
@@ -107,7 +105,7 @@ export async function render() {
     const nearBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 160;
     welcome.hidden = !!chat.messages.length;
     start.hidden = !chat.config?.configured;
-    connect.hidden = !chat.config || chat.config.configured;
+    unavailable.hidden = !chat.config || chat.config.configured;
     activity.textContent = chat.busy ? chat.activity || '正在查看事线…' : '';
     activity.hidden = !activity.textContent;
     error.hidden = !chat.error;
@@ -142,7 +140,7 @@ export async function render() {
   }
   async function send(text) {
     if (chat.busy || !text.trim()) return;
-    if (!chat.config?.configured) { assistantSettings(); return; }
+    if (!chat.config?.configured) return;
     await sendChat(text.trim());
   }
   paint();
