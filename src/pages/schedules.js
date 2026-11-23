@@ -6,10 +6,13 @@ import { scheduleTable } from '../components/schedule.js';
 import { confirmDialog, toast } from '../ui.js';
 import { setChatDraft } from '../assistant.js';
 import * as repo from '../repo.js';
+import { readTimetable } from '../study.js';
+import { busyTimes } from './timetable.js';
 
 export async function render({ query = new URLSearchParams() } = {}) {
   const page = el('div', { class: 'overview-page schedule-page' });
   const body = el('div');
+  const busy = el('section', { class: 'schedule-busy', hidden: true });
   const requested = query.get('date');
   let date = /^\d{4}-\d{2}-\d{2}$/.test(requested || '') ? requested : repo.todayYmd();
   const picker = choiceMenu({ label: '选择安排日期', choices: [], onSelect: (value) => {
@@ -18,13 +21,14 @@ export async function render({ query = new URLSearchParams() } = {}) {
     paint();
   } });
   const dates = el('div', { class: 'schedule-dates' }, [el('span', { class: 'muted small', text: '日期' }), picker.node]);
-  page.append(topbar({ back: true, title: '安排表' }), dates, body);
+  page.append(topbar({ back: true, title: '安排表' }), dates, busy, body);
 
   function arrange() {
     setChatDraft(`${repo.scheduleOn(date) ? '帮我调整' : '帮我拟定'} ${date} 的安排表，结合事线中的事项和待办，先让我确认。`);
     go('/assistant');
   }
   function paint(focusIndex = null) {
+    refreshTimetable(date);
     const schedules = repo.listSchedules();
     const choices = [...new Set([repo.todayYmd(), date, ...schedules.map((row) => row.date)])].sort().reverse();
     picker.setChoices(choices.map((value) => [value, value === repo.todayYmd() ? `${value} · 今天` : value]), date);
@@ -41,6 +45,20 @@ export async function render({ query = new URLSearchParams() } = {}) {
     ]), scheduleTable(schedule, { interactive: true, onChange: (index, done) => toggle(schedule, index, done) }),
     el('button', { class: 'btn btn--sm btn--danger schedule-delete', text: '删除这天的安排', onClick: remove }));
     if (focusIndex !== null) body.querySelector(`[data-schedule-item="${focusIndex}"]`)?.focus({ preventScroll: true });
+  }
+  async function refreshTimetable(selected) {
+    busy.hidden = true;
+    try {
+      const result = await readTimetable({ start: selected, end: selected });
+      if (date !== selected) return;
+      busy.hidden = !result.events.length;
+      busy.replaceChildren(el('h2', { text: '课表占用 · 安排任务时避开' }), busyTimes(result.events));
+    } catch (error) {
+      if (date !== selected) return;
+      busy.hidden = false;
+      busy.replaceChildren(el('p', { class: 'form-error', text: error.message }),
+        el('button', { class: 'btn btn--sm', text: '重新读取课表', onClick: () => refreshTimetable(date) }));
+    }
   }
   async function toggle(schedule, index, done) {
     if (page.dataset.editing === 'true') return;

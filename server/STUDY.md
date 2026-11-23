@@ -1,0 +1,33 @@
+# 自习课表后端联通
+
+事线通过回环服务 `shixian-study.service` 复用 `/opt/pku-classrooms/scripts/personal_api.py` 和 `personal_calendar.py`。桥接服务以原来的 `pku-classrooms` 用户运行，使用现有 Python venv、个人数据库和课程校验逻辑。无需改动公共自习服务、采集程序或数据库结构；事线同步服务没有直接访问自习数据库的文件权限。
+
+## 配置
+
+在服务器 `/etc/shixian-sync/study.json` 保存以下配置，目录和文件只允许 root 访问，不加入仓库。`key` 使用 `secrets.token_urlsafe(32)` 新生成；`owner` 必须与事线账号名称一致，且为用户明确授权关联的自习账号。
+
+```json
+{
+  "owner": "your-account",
+  "owner_id": "the-existing-study-user-id",
+  "key": "generate-on-the-server",
+  "origin": "https://39.96.206.228",
+  "url": "http://127.0.0.1:8802/bridge"
+}
+```
+
+将 `study_gateway.py`、`study_client.py` 和事线服务的其他 Python 源码放在 `/opt/shixian-sync`。安装 `shixian-study.service` 到 `/etc/systemd/system/`；将 `shixian-study-sync.conf` 安装到 `/etc/systemd/system/shixian-sync.service.d/study.conf`。两个服务均通过 systemd `LoadCredential` 读取连接密钥。先启动桥接服务，再重启事线同步服务。
+
+`owner_id` 在首次关联时从自习数据库按已确认用户名读取并固定保存。运行期间同时检查用户名和用户 ID；删除后重新注册同名账号不会继承原来的事线权限，不要在重启时重新按同名账号覆盖关联 ID。
+
+桥接服务只绑定 127.0.0.1:8802，所有操作都验证连接密钥，不配置任何公网 Nginx 转发。来源平台 Cookie `__Host-pku_session` 是 Secure、HttpOnly、Path=/，在同一个 IP 的 HTTPS 443 和 8443 端口间由浏览器共享。事线入口写请求继续检查自己的 Origin；桥接服务仅给已关联身份调用原课表 API，并由原 API 检查课程归属、CSRF 和版本号。
+
+事线登录沿用原账号密码校验，成功后由受信任的本机桥接服务为关联账号发放共享会话，不复制或改写任一平台的密码。自习平台登录后，事线只接受配置的 owner；其他账号即使同时持有旧事线会话也不能进入。旧事线会话迁移时撤销原令牌，共享会话过期或退出后两处均须重新登录。
+
+## 发布与回退
+
+发布前使用 SQLite 在线 backup API 分别备份 `/var/lib/shixian-sync/records.sqlite3`、`/var/lib/pku-classrooms/personal.sqlite3`，运行完整性检查。备份原程序文件、systemd 配置和已有连接配置。备份文件放在网页目录外，目录 700、数据库文件 600。先在临时库验证，再更新事线服务源码、构建产物和新桥接服务。不要覆盖两个状态目录或将线上数据库复制到源码仓库。
+
+回退只恢复程序、systemd 配置及连接配置，保留两个当前数据库和发布后新增的课表、事线记录、附件。回退到仅支持旧会话的事线程序后，用户需要重新在事线登录；共享会话仍可在自习平台使用。不需要停止或重启公共自习服务、教室采集或显示服务。
+
+发布后验证两个方向的登录、退出、原有课表和事线附件完整性、模型课表增改删及安排冲突拦截。正式站测试只操作带唯一前缀的临时课表，完成后仅按已记录的测试 ID 清理。记录原有课程和例外、偏好、事线快照摘要，测试结束后核对其内容不变。

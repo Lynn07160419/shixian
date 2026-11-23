@@ -14,7 +14,7 @@ export function destroy() {
 }
 
 function localPath(value) {
-  return /^\/(?:thread\/\d+(?:\/(?:records|todos))?|inbox|search|settings|schedules)?(?:\?[\w%=&:.-]*)?$/.test(value);
+  return /^\/(?:thread\/\d+(?:\/(?:records|todos))?|inbox|search|settings|schedules|timetable)?(?:\?[\w%=&:.-]*)?$/.test(value);
 }
 
 function recordLink(label, path, key) {

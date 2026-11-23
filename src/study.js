@@ -1,0 +1,42 @@
+import { sharedMode, SignInRequired } from './sync.js';
+
+async function call(path, { method = 'GET', body } = {}) {
+  let response;
+  try {
+    response = await fetch('/api/shixian/study/' + path, {
+      method, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(12000),
+      headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch { throw new Error('暂时连不上自习课表，请稍后重试。'); }
+  if (response.status === 401) throw new SignInRequired();
+  const value = await response.json();
+  if (!response.ok) throw new Error(value.error || '课表操作没有完成，请重试。');
+  return value;
+}
+
+export async function readTimetable({ start, end } = {}) {
+  if (!sharedMode) return { connected: false, events: [], courses: [] };
+  const query = new URLSearchParams();
+  if (start) query.set('start', start);
+  if (end) query.set('end', end);
+  return call('calendar?' + query);
+}
+
+export const createCourse = (course) => call('courses', { method: 'POST', body: { place: '待定', recurrence: { freq: 'none' }, ...course } });
+export const changeCourse = (id, body) => call('courses/' + encodeURIComponent(id), { method: 'PATCH', body });
+export const deleteCourse = (id, body) => call('courses/' + encodeURIComponent(id), { method: 'DELETE', body });
+
+export async function checkSchedule(draft) {
+  if (!sharedMode) return { connected: false, conflicts: [], events: [] };
+  return call('check-schedule', { method: 'POST', body: draft });
+}
+
+export async function ensureScheduleAvailable(draft) {
+  const result = await checkSchedule(draft);
+  if (result.conflicts.length) {
+    const conflict = result.conflicts[0];
+    const event = conflict.events?.[0];
+    throw new Error(event ? `请避开 ${event.start_time}–${event.end_time}「${event.title || '有事'}」，再调整这份安排。` : conflict.error);
+  }
+  return result;
+}

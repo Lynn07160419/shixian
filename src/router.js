@@ -12,6 +12,7 @@ const ROUTES = [
   { name: 'search', pattern: /^\/search\/?$/, load: () => import('./pages/search.js') },
   { name: 'assistant', pattern: /^\/assistant\/?$/, load: () => import('./pages/assistant.js') },
   { name: 'schedules', pattern: /^\/schedules\/?$/, load: () => import('./pages/schedules.js') },
+  { name: 'timetable', pattern: /^\/timetable\/?$/, load: () => import('./pages/timetable.js') },
   { name: 'settings', pattern: /^\/settings\/?$/, load: () => import('./pages/settings.js') },
 ];
 

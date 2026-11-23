@@ -21,8 +21,10 @@ from urllib.parse import parse_qs, urlsplit
 
 if __package__:
     from .assistant_service import Assistant, AssistantError
+    from .study_client import StudyClient, StudyError, study_cookie
 else:
     from assistant_service import Assistant, AssistantError
+    from study_client import StudyClient, StudyError, study_cookie
 
 
 API = "/api/shixian/"
@@ -365,6 +367,8 @@ class Handler(BaseHTTPRequestHandler):
         if status not in (HTTPStatus.NO_CONTENT, HTTPStatus.NOT_MODIFIED):
             self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "private, no-store")
+        for cookie in getattr(self, '_auth_cookies', []):
+            self.send_header('Set-Cookie', cookie)
         for name, value in headers.items():
             self.send_header(name.replace("_", "-"), value)
         self.end_headers()
@@ -397,10 +401,28 @@ class Handler(BaseHTTPRequestHandler):
         return digest_token(token) if re.fullmatch(r"[A-Za-z0-9_-]{43}", token) else ""
 
     def require_session(self):
+        study = getattr(self.server, 'study', None)
+        cookie = getattr(self, '_study_cookie', '') or study_cookie(self.headers.get('Cookie', ''))
+        if study and cookie:
+            identity = study.identity(cookie)
+            if identity['authenticated']:
+                if not identity['linked']:
+                    raise RequestError(401, 'sign_in')
+                self._study_cookie = cookie
+                return ('study', cookie)
         digest = self.cookie_digest()
         if not digest or not self.server.store.session(digest):
             raise RequestError(401, "sign_in")
+        if study:
+            self.accept_study_session(study.link())
+            self.server.store.close_session(digest)
+            return ('study', self._study_cookie)
         return digest
+
+    def accept_study_session(self, result):
+        self._auth_cookies.extend(result.get('cookies', []))
+        self._auth_cookies.append(self.session_cookie('', 0))
+        self._study_cookie = next((study_cookie(cookie) for cookie in result.get('cookies', []) if study_cookie(cookie)), '')
 
     def stream_revisions(self, digest):
         store = self.server.store
@@ -408,15 +430,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "private, no-store")
         self.send_header("X-Accel-Buffering", "no")
+        for cookie in self._auth_cookies:
+            self.send_header('Set-Cookie', cookie)
         self.end_headers()
         self.wfile.write(b"retry: 1000\n\n")
         revision = None
         while True:
             revision = store.wait_for_revision(revision)
             try:
-                if not store.session(digest):
+                active = (self.server.study.identity(digest[1])['linked'] if isinstance(digest, tuple)
+                          else store.session(digest))
+                if not active:
                     return
-            except sqlite3.Error:
+            except (sqlite3.Error, StudyError):
                 self.log_error("could not recheck event stream session")
                 return
             self.wfile.write(f"data: {revision}\n\n".encode("ascii"))
@@ -435,6 +461,11 @@ class Handler(BaseHTTPRequestHandler):
             raise RequestError(401, "bad_credentials") from None
         if not (name_ok and hash_ok):
             raise RequestError(401, "bad_credentials")
+        if getattr(self.server, 'study', None):
+            self.accept_study_session(self.server.study.link())
+            self.server.store.close_session(self.cookie_digest())
+            self.reply(204)
+            return
         token = self.server.store.issue_session(self.cookie_digest())
         self.reply(204, Set_Cookie=self.session_cookie(token, SESSION_SECONDS))
 
@@ -452,12 +483,25 @@ class Handler(BaseHTTPRequestHandler):
                 self.login()
             elif self.command == "DELETE":
                 self.server.store.close_session(self.cookie_digest())
+                study = getattr(self.server, 'study', None)
+                cookie = study_cookie(self.headers.get('Cookie', ''))
+                if study and cookie:
+                    try:
+                        result = study.api('POST', '/api/auth/logout', cookie)
+                        self._auth_cookies.extend(result.get('cookies', []))
+                    except StudyError as error:
+                        if error.status != 401:
+                            raise
+                    self._auth_cookies.append('__Host-pku_session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax')
                 self.reply(204, Set_Cookie=self.session_cookie("", 0))
             elif self.command == "GET":
                 self.require_session()
                 self.reply(204)
             else:
                 raise RequestError(405, "method")
+            return
+        if path.startswith(API + 'study/'):
+            self.study_request(path[len(API + 'study/'):], url.query)
             return
         if path == API + "events":
             if self.command != "GET":
@@ -506,7 +550,12 @@ class Handler(BaseHTTPRequestHandler):
                             replacement["sequences"] = {**replacement.get("sequences", {}),
                                                         "schedules": snapshot["sequences"]["schedules"]}
                     return replacement
-                return apply_changes(snapshot, request.get("changes"), request.get("sequences", {}))
+                result = apply_changes(snapshot, request.get("changes"), request.get("sequences", {}))
+                validate(result)
+                study = getattr(self.server, 'study', None)
+                if study:
+                    study.validate_changes(self._study_cookie, snapshot, result)
+                return result
 
             revision = self.server.store.save(base, request_id, update)
             self.reply(200, {"revision": revision})
@@ -515,13 +564,20 @@ class Handler(BaseHTTPRequestHandler):
 
     def assistant_chat(self, request):
         revision, data = self.server.store.read(None, None)
+        study = getattr(self.server, 'study', None)
+        calendar = study.calendar(self._study_cookie) if study else None
+        if calendar:
+            calendar = {**calendar, 'course_count': len(calendar['courses']), 'event_count': len(calendar['events']),
+                        'courses': calendar['courses'][:100], 'events': calendar['events'][:200]}
         events = iter(self.server.assistant.stream(request.get("messages"), data["snapshot"], revision,
-                                                 final_only=request.get("final_only") is True))
+                                                 final_only=request.get("final_only") is True, study_calendar=calendar))
         first = next(events)
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
         self.send_header("Cache-Control", "private, no-store")
         self.send_header("X-Accel-Buffering", "no")
+        for cookie in self._auth_cookies:
+            self.send_header('Set-Cookie', cookie)
         self.end_headers()
 
         def send(event):
@@ -537,10 +593,38 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             events.close()
 
+    def study_request(self, path, query):
+        self.require_session()
+        study = getattr(self.server, 'study', None)
+        if not study:
+            if path == 'session' and self.command == 'GET':
+                self.reply(200, {'connected': False})
+                return
+            raise StudyError(503, '尚未连接自习平台。')
+        if path == 'session' and self.command == 'GET':
+            self.reply(200, {'connected': True, 'username': study.config['owner'], 'url': study.config.get('origin', 'https://39.96.206.228') + '/my/'})
+        elif path == 'calendar' and self.command == 'GET':
+            args = parse_qs(query)
+            self.reply(200, study.calendar(self._study_cookie, args.get('start', [None])[0], args.get('end', [None])[0]))
+        elif path == 'check-schedule' and self.command == 'POST':
+            draft = self.json_body(128 * 1024)
+            if (not isinstance(draft.get('date'), str) or not isinstance(draft.get('items'), list)
+                    or len(draft['items']) > 100 or not all(isinstance(item, dict) and isinstance(item.get('time'), str) and len(item['time']) <= 50 for item in draft['items'])):
+                raise RequestError(400, '安排表格式不正确。')
+            self.reply(200, study.check_schedule(self._study_cookie, draft))
+        elif path == 'courses' or re.fullmatch(r'courses/[a-f0-9]{32}', path):
+            body = None if self.command == 'GET' else self.json_body(32 * 1024)
+            result = study.api(self.command, '/api/me/' + path, self._study_cookie, body)
+            self.reply(result['status'], result['body'])
+        else:
+            raise RequestError(404, 'not_found')
+
     def handle_request(self):
+        self._auth_cookies = []
+        self._study_cookie = ''
         try:
             self.dispatch()
-        except (RequestError, AssistantError) as error:
+        except (RequestError, AssistantError, StudyError) as error:
             self.reply(error.status, {"error": error.code})
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             pass
@@ -558,12 +642,17 @@ def main():
     parser.add_argument("--database", type=Path)
     parser.add_argument("--account", type=Path)
     parser.add_argument("--assistant-config", type=Path)
+    parser.add_argument("--study-config", type=Path)
     options = parser.parse_args()
     database = options.database or Path(os.environ["STATE_DIRECTORY"]) / "records.sqlite3"
     account = options.account or Path(os.environ["CREDENTIALS_DIRECTORY"]) / "account"
     with ThreadingHTTPServer(("127.0.0.1", options.port), Handler) as server:
         server.origin = options.origin
         server.account = json.loads(account.read_text(encoding="utf-8"))
+        study_config = options.study_config or (Path(os.environ['CREDENTIALS_DIRECTORY']) / 'study' if os.environ.get('CREDENTIALS_DIRECTORY') else None)
+        server.study = StudyClient(json.loads(study_config.read_text())) if study_config and study_config.exists() else None
+        if server.study and server.study.config['owner'].casefold() != server.account['username'].casefold():
+            raise ValueError('Linked study identity must match the Shixian owner')
         server.store = Store(database)
         server.assistant = Assistant(options.assistant_config or database.parent / "assistant.json")
         server.serve_forever()

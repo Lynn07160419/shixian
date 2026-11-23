@@ -192,6 +192,10 @@ export async function updateSharedSnapshot(previous, change) {
       .filter(([table, id]) => current.sequences?.[table] !== id));
     const saved = await submit(JSON.stringify({ revision, requestId, changes, sequences }));
     const { response } = saved;
+    if (response.status === 422) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.error || '安排与课表时间冲突，请调整后再保存。');
+    }
     if (response.status === 409) {
       current = await readSharedSnapshot(current) || current;
       continue;

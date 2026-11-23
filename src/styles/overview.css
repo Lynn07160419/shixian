@@ -312,6 +312,14 @@ button.work-todo__text:hover > span:first-child, button.todo__text:hover { text-
 
 .home-schedule-link { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent-ink); font-size: 16px; font-weight: 700; }
 .home-schedule-link:hover { text-decoration: underline; text-underline-offset: .2em; }
+.timetable-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-block: 24px; }
+.timetable-tools input { width: auto; max-width: 100%; }
+.timetable-event { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 16px; padding-block: 16px; border-bottom: 1px solid var(--line); }
+.timetable-event__time { color: var(--ink-2); font-size: 14px; font-variant-numeric: tabular-nums; }
+.timetable-event p { margin: 4px 0 0; }
+.schedule-busy { margin-block: 8px 28px; }
+.schedule-busy h2 { font-size: 14px; font-family: inherit; font-weight: 400; color: var(--ink-2); }
+@media (max-width: 480px) { .timetable-event { grid-template-columns: 96px minmax(0, 1fr); gap: 12px; } }
 .schedule-dates { display: flex; align-items: center; gap: 12px; padding-block: 16px 20px; }
 .schedule-heading { display: flex; align-items: baseline; gap: 14px; margin-bottom: 10px; }
 .schedule-heading h1 { font-family: var(--font-record); font-size: 25px; }

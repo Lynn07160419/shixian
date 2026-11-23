@@ -1,0 +1,19 @@
+[Unit]
+Description=Shixian local study calendar bridge
+After=network.target pku-classrooms.service
+
+[Service]
+User=pku-classrooms
+Group=pku-classrooms
+LoadCredential=study:/etc/shixian-sync/study.json
+ExecStart=/opt/pku-classrooms/venv/bin/python /opt/shixian-sync/study_gateway.py --personal-scripts /opt/pku-classrooms/scripts --database /var/lib/pku-classrooms/personal.sqlite3 --config ${CREDENTIALS_DIRECTORY}/study
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/pku-classrooms
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

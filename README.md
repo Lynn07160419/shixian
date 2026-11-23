@@ -67,6 +67,18 @@ python3 dev-server.py 5178
 
 同步服务的 `assistant_service.py`、`assistant-tools.json` 和 `sync_server.py` 放在同一目录。模型协议检查可运行 `python3 -m unittest discover -s tests -p assistant.py`，浏览器回归继续使用 `node tools/test-server.mjs`。
 
+## 自习课表联通
+
+正式站的「课表」读取去哪儿自习里关联账号的课程和有事时间。登录任一平台后可直接打开另一平台，退出当前会话也会同步退出。其他自习账号不能访问这份事线记录；已有事线会话在首次请求时自动换成共享会话，记录不迁移、不覆盖。
+
+AI 可以查阅、新建、修改或删除课表，支持单次、整系列和本次及以后的范围。删除会先展示确认。排安排表时读取目标日课表；预览、确认和服务端保存都会检查占用时间，有冲突时保留输入并提示调整。课表修改仍以去哪儿自习的数据库为准，两边看到的是同一份记录。
+
+后端连接方式、备份和回退见 [课表联通运维](server/STUDY.md)。接口测试用两份独立临时数据库，可运行：
+
+```sh
+SHIXIAN_STUDY_SCRIPTS=/path/to/pku-free-classrooms/scripts /path/to/study/venv/bin/python -m unittest discover -s tests -p study.py
+```
+
 ## 数据在哪
 
 本地版的数据存在浏览器的 IndexedDB 里。

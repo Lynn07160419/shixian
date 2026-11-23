@@ -3,6 +3,7 @@ import { sheet } from '../ui.js';
 import { followLink } from '../router.js';
 import * as repo from '../repo.js';
 import { validateSchedule } from '../schedule-data.js';
+import { ensureScheduleAvailable } from '../study.js';
 
 export function scheduleTable(schedule, { interactive = false, onChange } = {}) {
   const body = el('tbody');
@@ -54,6 +55,7 @@ export function confirmSchedule(draft) {
       confirm.textContent = '正在保存…';
       error.textContent = '';
       try {
+        await ensureScheduleAvailable(draft);
         const saved = await repo.saveSchedule(draft, { expectedScheduleVersion: reviewedVersion });
         finish(saved);
         dialog.close();

@@ -636,5 +636,377 @@
         "additionalProperties": false
       }
     }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_timetable",
+      "description": "查询去哪儿自习的课程系列和实际占用时间。日期按北京时间，起止日期均包含，最多90天。未提供日期默认今天起14天；courses包含循环规则，events已应用单次改期和取消。query按名称地点查找，数据较多时按next_offset继续查询。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "end": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "create_course",
+      "description": "新增课程或有事时间，两个平台共同保存。未给地点按待定保存，未给重复规则默认不重复。weekly.weekdays使用0=周一至6=周日。教学楼须填写教室号；起止时间不能跨天。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "course": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "start_date": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "start_time": {
+                "type": "string",
+                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              "end_time": {
+                "type": "string",
+                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              "place": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "building": {
+                "type": "string",
+                "maxLength": 30
+              },
+              "room": {
+                "type": "string",
+                "maxLength": 30
+              },
+              "reference_building": {
+                "type": "string",
+                "maxLength": 30
+              },
+              "recurrence": {
+                "type": "object",
+                "properties": {
+                  "freq": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "daily",
+                      "weekly",
+                      "monthly",
+                      "yearly"
+                    ]
+                  },
+                  "interval": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 99
+                  },
+                  "end": {
+                    "type": "string",
+                    "enum": [
+                      "forever",
+                      "until",
+                      "count"
+                    ]
+                  },
+                  "until": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
+                  "weekdays": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 6
+                    }
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "date",
+                      "last_day",
+                      "nth_weekday",
+                      "last_weekday"
+                    ]
+                  },
+                  "month_day": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 31
+                  },
+                  "weekday": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 6
+                  },
+                  "nth": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5
+                  },
+                  "month": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 12
+                  }
+                },
+                "required": [
+                  "freq"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "title",
+              "start_date",
+              "start_time",
+              "end_time"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "course"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "update_course",
+      "description": "修改已读取的课表。version来自get_timetable，只传要修改的patch字段。one表示本次，future表示本次及以后，all表示整个系列；one/future必须提供original_date（原定上课日期）。单次改期用patch.start_date填写新日期，不改变原系列。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "one",
+              "future",
+              "all"
+            ]
+          },
+          "original_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "patch": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "start_date": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "start_time": {
+                "type": "string",
+                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              "end_time": {
+                "type": "string",
+                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              "place": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "building": {
+                "type": "string",
+                "maxLength": 30
+              },
+              "room": {
+                "type": "string",
+                "maxLength": 30
+              },
+              "reference_building": {
+                "type": "string",
+                "maxLength": 30
+              },
+              "recurrence": {
+                "type": "object",
+                "properties": {
+                  "freq": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "daily",
+                      "weekly",
+                      "monthly",
+                      "yearly"
+                    ]
+                  },
+                  "interval": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 99
+                  },
+                  "end": {
+                    "type": "string",
+                    "enum": [
+                      "forever",
+                      "until",
+                      "count"
+                    ]
+                  },
+                  "until": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
+                  "weekdays": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 6
+                    }
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "date",
+                      "last_day",
+                      "nth_weekday",
+                      "last_weekday"
+                    ]
+                  },
+                  "month_day": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 31
+                  },
+                  "weekday": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 6
+                  },
+                  "nth": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5
+                  },
+                  "month": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 12
+                  }
+                },
+                "required": [
+                  "freq"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [],
+            "additionalProperties": false,
+            "minProperties": 1
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "scope",
+          "patch"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "delete_course",
+      "description": "删除或取消已读取的课表，网页确认后才执行。version来自get_timetable。one仅取消本次，future取消本次及以后，all删除整个系列。one/future须提供original_date；指代不清先询问。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "one",
+              "future",
+              "all"
+            ]
+          },
+          "original_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "scope"
+        ],
+        "additionalProperties": false
+      }
+    }
   }
 ]
