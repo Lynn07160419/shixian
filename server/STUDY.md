@@ -18,6 +18,10 @@
 
 将 `study_gateway.py`、`study_client.py` 和事线服务的其他 Python 源码放在 `/opt/shixian-sync`。安装 `shixian-study.service` 到 `/etc/systemd/system/`；将 `shixian-study-sync.conf` 安装到 `/etc/systemd/system/shixian-sync.service.d/study.conf`。两个服务均通过 systemd `LoadCredential` 读取连接密钥。先启动桥接服务，再重启事线同步服务。
 
+空闲教室查询还需安装同目录的 `classroom_query.py`、`classroom_query.mjs` 和系统 Node.js。桥接服务携带关联账号的会话向固定回环地址 `127.0.0.1:8792/api/data` 读取数据，保留源平台访问验证，再调用 `/opt/pku-classrooms/site/dist` 的 `engine.mjs`、`capacity.mjs`、`floors.mjs` 计算；不传递任意网址，不读取采集凭据，不修改源平台文件。`POST /api/shixian/study/classrooms` 只接受查询参数并返回最多 20 间教室和分页信息，模型工具为 `query_classrooms`。
+
+查询回归运行 `SHIXIAN_STUDY_SITE=/path/to/study/site/dist node --test tests/classrooms.mjs` 及同环境的 `python -m unittest discover -s tests -p classrooms.py`。使用源平台真实引擎及独立 HTTP 样例，覆盖时点、全程空闲、连续课程课间、闭楼、容量楼层、分页、完整日期与访问验证；原课表联通测试同时覆盖查询身份和记录保留。
+
 `owner_id` 在首次关联时从自习数据库按已确认用户名读取并固定保存。运行期间同时检查用户名和用户 ID；删除后重新注册同名账号不会继承原来的事线权限，不要在重启时重新按同名账号覆盖关联 ID。
 
 桥接服务只绑定 127.0.0.1:8802，所有操作都验证连接密钥，不配置任何公网 Nginx 转发。来源平台 Cookie `__Host-pku_session` 是 Secure、HttpOnly、Path=/，在同一个 IP 的 HTTPS 443 和 8443 端口间由浏览器共享。事线入口写请求继续检查自己的 Origin；桥接服务仅给已关联身份调用原课表 API，并由原 API 检查课程归属、CSRF 和版本号。

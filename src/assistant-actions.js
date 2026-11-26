@@ -7,6 +7,7 @@ import { ensureScheduleAvailable } from './study.js';
 import { executeStudyTool } from './study-actions.js';
 
 export const ACTION_LABELS = {
+  query_classrooms: '查询空闲教室',
   get_timetable: '查阅课表', create_course: '添加课表', update_course: '修改课表', delete_course: '删除课表',
   get_schedules: '查阅安排表', propose_schedule: '拟定安排表',
   get_records: '查阅记录', create_thread: '新建事项', update_thread: '修改事项',
@@ -91,7 +92,7 @@ export async function executeAssistantTool(call, tools, { expectedRevision } = {
   const args = JSON.parse(encoded);
   validate(args, definition.parameters);
   await repo.load();
-  if (['get_timetable', 'create_course', 'update_course', 'delete_course'].includes(name)) return executeStudyTool(name, args);
+  if (['query_classrooms', 'get_timetable', 'create_course', 'update_course', 'delete_course'].includes(name)) return executeStudyTool(name, args);
   if (name === 'get_records') return { ok: true, ...readRecords(args) };
   if (name === 'get_schedules') return { ok: true, schedules: args.date
     ? [repo.scheduleOn(args.date)].filter(Boolean)

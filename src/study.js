@@ -7,10 +7,10 @@ async function call(path, { method = 'GET', body } = {}) {
       method, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(12000),
       headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body),
     });
-  } catch { throw new Error('暂时连不上自习课表，请稍后重试。'); }
+  } catch { throw new Error('暂时连不上自习平台，请稍后重试。'); }
   if (response.status === 401) throw new SignInRequired();
   const value = await response.json();
-  if (!response.ok) throw new Error(value.error || '课表操作没有完成，请重试。');
+  if (!response.ok) throw new Error(value.error || '自习平台请求没有完成，请重试。');
   return value;
 }
 
@@ -25,6 +25,7 @@ export async function readTimetable({ start, end } = {}) {
 export const createCourse = (course) => call('courses', { method: 'POST', body: { place: '待定', recurrence: { freq: 'none' }, ...course } });
 export const changeCourse = (id, body) => call('courses/' + encodeURIComponent(id), { method: 'PATCH', body });
 export const deleteCourse = (id, body) => call('courses/' + encodeURIComponent(id), { method: 'DELETE', body });
+export const queryClassrooms = (query) => call('classrooms', { method: 'POST', body: query });
 
 export async function checkSchedule(draft) {
   if (!sharedMode) return { connected: false, conflicts: [], events: [] };

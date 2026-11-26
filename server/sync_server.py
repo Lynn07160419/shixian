@@ -606,6 +606,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == 'calendar' and self.command == 'GET':
             args = parse_qs(query)
             self.reply(200, study.calendar(self._study_cookie, args.get('start', [None])[0], args.get('end', [None])[0]))
+        elif path == 'classrooms' and self.command == 'POST':
+            self.reply(200, study.classrooms(self._study_cookie, self.json_body(8 * 1024)))
         elif path == 'check-schedule' and self.command == 'POST':
             draft = self.json_body(128 * 1024)
             if (not isinstance(draft.get('date'), str) or not isinstance(draft.get('items'), list)

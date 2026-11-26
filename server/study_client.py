@@ -64,7 +64,7 @@ class StudyClient:
             with urlopen(request, timeout=8) as response:
                 value = json.loads(response.read(2 * 1024 * 1024))
         except (OSError, URLError, ValueError):
-            raise StudyError(503, '暂时连不上自习课表，请稍后重试。') from None
+            raise StudyError(503, '暂时连不上自习平台，请稍后重试。') from None
         if value.get('status', 200) >= 400:
             raise StudyError(value['status'], value.get('body', {}).get('error', '课表操作未完成。'))
         return value
@@ -91,6 +91,9 @@ class StudyClient:
         value = self.api('GET', '/api/me/calendar?' + urlencode({'start': start, 'end': end}), cookie)['body']
         return {'connected': True, 'start': start, 'end': end, 'events': value['events'],
                 'courses': value['courses'], 'revision': value['user']['revision']}
+
+    def classrooms(self, cookie, query):
+        return self.request('classrooms', cookie, query=query)['body']
 
     def check_schedule(self, cookie, schedule):
         calendar = self.calendar(cookie, schedule['date'], schedule['date'])

@@ -150,7 +150,7 @@ export async function continueChat() {
   let finalOnly = false;
   let scheduleRetries = 0;
   let repairingSchedule = false;
-  const repairTools = new Set(['get_timetable', 'get_schedules', 'get_records', 'propose_schedule']);
+  const repairTools = new Set(['get_timetable', 'get_schedules', 'get_records', 'query_classrooms', 'propose_schedule']);
   notify();
   try {
     for (let round = 0; round < 13 && !stopping; round++) {

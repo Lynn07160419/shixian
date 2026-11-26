@@ -1,7 +1,8 @@
-import { readTimetable, createCourse, changeCourse, deleteCourse } from './study.js';
+import { readTimetable, createCourse, changeCourse, deleteCourse, queryClassrooms } from './study.js';
 import { confirmDialog } from './ui.js';
 
 export async function executeStudyTool(name, args) {
+  if (name === 'query_classrooms') return { ok: true, ...await queryClassrooms(args) };
   const success = (summary, result) => ({ ok: true, modified: true, summary, path: '/timetable', result });
   if (name === 'get_timetable') {
     const data = await readTimetable({ start: args.start, end: args.end });

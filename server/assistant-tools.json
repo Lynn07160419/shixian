@@ -640,6 +640,74 @@
   {
     "type": "function",
     "function": {
+      "name": "query_classrooms",
+      "description": "只读查询去哪儿自习的空闲教室，使用最新已同步课表及同一套开放时间规则。默认北京时间的今天和当前时点；给end_time则只返回整个区间连续空闲的教室，不给则返回该时点空闲及可用至何时。仅覆盖available_dates；data_available=false不能解释为没有空闲教室。楼层按数字字符串，未知用unknown；座位数为教室容量，不是剩余座位。按next_offset继续查。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "start_time": {
+            "type": "string",
+            "description": "北京时间HH:mm，未给时用当前时分"
+          },
+          "end_time": {
+            "type": "string",
+            "description": "北京时间HH:mm，须晚于开始，不支持跨天"
+          },
+          "buildings": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "enum": [
+                "一教",
+                "二教",
+                "三教",
+                "四教",
+                "理教",
+                "地学",
+                "文史",
+                "哲学",
+                "国关",
+                "政管"
+              ]
+            },
+            "description": "不限楼栋时省略或空数组"
+          },
+          "floor": {
+            "type": "string",
+            "description": "楼层数字字符串，例如1；unknown表示未知楼层"
+          },
+          "min_seats": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "max_seats": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "get_timetable",
       "description": "查询去哪儿自习的课程系列和实际占用时间。日期按北京时间，起止日期均包含，最多90天。未提供日期默认今天起14天；courses包含循环规则，events已应用单次改期和取消。query按名称地点查找，数据较多时按next_offset继续查询。",
       "parameters": {

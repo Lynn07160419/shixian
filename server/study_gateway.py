@@ -1,4 +1,4 @@
-"""Loopback-only adapter to the study site's existing personal calendar API."""
+"""Loopback-only adapter to the study site's calendar and classroom queries."""
 
 import argparse
 import hmac
@@ -12,8 +12,9 @@ from urllib.parse import urlsplit
 
 
 class Gateway:
-    def __init__(self, personal, owner, owner_id=None):
+    def __init__(self, personal, owner, owner_id=None, classrooms=None):
         self.personal = personal
+        self.classrooms = classrooms
         self.owner = owner.casefold()
         with personal.db() as db:
             user = db.execute('SELECT id FROM users WHERE username=?', (self.owner,)).fetchone()
@@ -36,6 +37,13 @@ class Gateway:
             self.personal.new_session(db, headers, user_id=user['id'])
         return {'status': 200, 'body': {'connected': True},
                 'cookies': [value for name, value in headers if name == 'Set-Cookie']}
+
+    def query_classrooms(self, cookie, query):
+        if not self.identity(cookie)['linked']:
+            return {'status': 401, 'body': {'error': '请使用关联的自习账号登录。'}}
+        if not self.classrooms:
+            return {'status': 503, 'body': {'error': '空闲教室查询暂不可用。'}}
+        return self.classrooms.query(cookie, query)
 
     def call(self, method, path, cookie, body=None):
         route = urlsplit(path)
@@ -87,6 +95,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = self.server.gateway.link()
             elif operation == 'api':
                 result = self.server.gateway.call(value.get('method'), value.get('path', ''), cookie, value.get('body'))
+            elif operation == 'classrooms':
+                result = self.server.gateway.query_classrooms(cookie, value.get('query'))
             else:
                 raise ValueError()
             raw = json.dumps(result, ensure_ascii=False).encode()
@@ -112,10 +122,12 @@ def main():
     config = json.loads(args.config.read_text())
     sys.path.insert(0, str(args.personal_scripts))
     from personal_api import PersonalAPI
+    from classroom_query import ClassroomQuery
     personal = PersonalAPI(args.database, origin=config.get('origin', 'https://39.96.206.228'))
     with ThreadingHTTPServer(('127.0.0.1', args.port), Handler) as server:
         server.key = config['key']
-        server.gateway = Gateway(personal, config['owner'], config['owner_id'])
+        classrooms = ClassroomQuery(args.personal_scripts.parent / 'site/dist', personal.origin)
+        server.gateway = Gateway(personal, config['owner'], config['owner_id'], classrooms)
         server.serve_forever()
 
 

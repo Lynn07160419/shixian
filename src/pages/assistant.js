@@ -52,7 +52,7 @@ export async function render() {
   const unavailable = el('p', { class: 'small muted', text: '智能对话暂未启用。', hidden: true });
   const welcome = el('div', { class: 'assistant-welcome' }, [
     el('h1', { text: '把手头的事聊清楚' }),
-    el('p', { class: 'muted', text: '可以问今天先做什么，也可以直接说要新增、修改或删除哪些记录。' }),
+    el('p', { class: 'muted', text: '可以问今天先做什么、哪里有空闲教室，也可以直接说要修改哪些记录。' }),
     start,
   ]);
   const input = el('textarea', {

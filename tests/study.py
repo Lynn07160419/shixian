@@ -178,6 +178,39 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(self.gateway.call('POST','/api/auth/password',self.login(),{})['status'],404)
         self.assertEqual(self.request('GET','study/calendar?start=not-a-date',self.login())[0],400)
 
+    def test_classroom_query_is_owner_only_read_only_and_preserves_records(self):
+        class Classrooms:
+            calls = []
+            def query(self, cookie, query):
+                self.calls.append((cookie, query))
+                return {'status': 200, 'body': {'data_available': True, 'total': 1, 'rooms': [{'building': '二教', 'room': '301'}]}}
+        classrooms = Classrooms()
+        self.gateway.classrooms = classrooms
+        args = {'date': '2030-02-04', 'start_time': '09:00', 'end_time': '10:00'}
+        self.assertEqual(self.request('POST', 'study/classrooms', body=args)[0], 401)
+        self.assertEqual(self.request('POST', 'study/classrooms', self.study_login('other'), args)[0], 401)
+        self.assertEqual(classrooms.calls, [])
+        cookie = self.login()
+        status, result, _ = self.request('POST', 'study/classrooms', cookie, args)
+        self.assertEqual(status, 200)
+        self.assertEqual(result['rooms'][0]['room'], '301')
+        self.assertEqual(classrooms.calls, [(cookie, args)])
+        self.assertEqual(self.request('GET', 'study/classrooms', cookie)[0], 404)
+        self.assertEqual(self.snapshot(), self.original)
+        self.assertEqual(self.request('GET', 'study/courses', cookie)[1]['courses'], [])
+
+    def test_source_classroom_access_failure_is_reported_without_changing_sessions(self):
+        class Classrooms:
+            def query(self, cookie, query):
+                return {'status': 403, 'body': {'error': '请先在去哪儿自习完成访问验证。'}}
+        self.gateway.classrooms = Classrooms()
+        cookie = self.login()
+        status, result, _ = self.request('POST', 'study/classrooms', cookie, {})
+        self.assertEqual(status, 403)
+        self.assertIn('访问验证', result['error'])
+        self.assertEqual(self.request('GET', 'snapshot', cookie)[0], 200)
+        self.assertEqual(self.snapshot(), self.original)
+
     def test_registering_the_same_name_after_deletion_does_not_inherit_the_link(self):
         from personal_api import PASSWORDS, DEFAULT_PREFERENCES
         with self.personal.db() as db:

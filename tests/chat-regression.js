@@ -12,7 +12,7 @@ const results = [];
 const date = '2030-02-04';
 const busy = { date, title: '测试课程', start_time: '10:10', end_time: '12:00' };
 const snapshot = { app: 'shixian', version: 2, threads: [], entries: [], links: [], todos: [], attachments: [], schedules: [], sequences: {} };
-let revision = 0, mode = '', posts = [], checks = 0, writes = 0;
+let revision = 0, mode = '', posts = [], checks = 0, writes = 0, lookups = [];
 const plan = (time) => ({ date, title: '测试安排', items: [{ time, text: '整理测试资料' }] });
 const reply = (message) => new Response(JSON.stringify({ message: { role: 'assistant', ...message }, revision }) + '\n', { headers: { 'Content-Type': 'application/x-ndjson' } });
 const proposed = (time, id) => reply({ content: '', tool_calls: [{ id: 'plan-' + id, type: 'function', function: { name: 'propose_schedule', arguments: JSON.stringify(plan(time)) } }] });
@@ -32,6 +32,20 @@ window.fetch = async (resource, options = {}) => {
     assert(method === 'POST');
     const body = JSON.parse(options.body); posts.push(body);
     const index = posts.length;
+    if (mode === 'classrooms' || mode === 'classrooms-missing') {
+      if (index === 1) return reply({ content: '', tool_calls: [{ id: 'rooms-1', type: 'function', function: {
+        name: 'query_classrooms', arguments: JSON.stringify({ date, start_time: '14:00', end_time: '16:00', buildings: ['二教'], min_seats: 30 }),
+      } }] });
+      assert(!body.final_only, '只读查询不应停止工具能力');
+      const result = JSON.parse(body.messages.at(-1).content);
+      assert(result.ok && !result.modified, '查询被当成了写操作');
+      if (mode === 'classrooms-missing') {
+        assert(result.data_available === false && result.total === null);
+        return reply({ content: '这一天还没有完整教室数据，暂时无法判断。' });
+      }
+      assert(result.rooms[0].room === '301' && result.total === 1);
+      return reply({ content: '二教 301 在这段时间可用，按课表推算可用至 22:00。' });
+    }
     if (mode === 'legacy') return reply({ content: '已经重新查看当前记录，可以继续拟定安排。' });
     if (mode === 'raw') return reply({ content: '<tool_calls:6124c78e><arg_value:6124c78e>private</arg_value:6124c78e></tool_calls:6124c78e>' });
     if (index === 1) return proposed(mode === 'confirmation' || mode === 'cancel' ? '12:00–13:00' : '10:30–11:30', index);
@@ -48,6 +62,12 @@ window.fetch = async (resource, options = {}) => {
     const conflict = draft.items[0].time === '10:30–11:30' || mode === 'confirmation' && checks === 2;
     return Response.json({ connected: true, events: [overlap], conflicts: conflict ? [{ index: 0, error: '时间冲突', events: [overlap] }] : [] });
   }
+  if (path.endsWith('/study/classrooms')) {
+    assert(method === 'POST'); lookups.push(JSON.parse(options.body));
+    return Response.json(mode === 'classrooms-missing'
+      ? { data_available: false, total: null, rooms: [], available_dates: [] }
+      : { data_available: true, total: 1, rooms: [{ building: '二教', room: '301', free_until: '22:00' }], next_offset: null });
+  }
   if (method !== 'GET') writes++;
   throw new Error('不允许访问非测试接口：' + path);
 };
@@ -55,7 +75,7 @@ window.fetch = async (resource, options = {}) => {
 async function test(name, scenario, run) {
   const line = document.createElement('li'); document.getElementById('results').append(line);
   try {
-    destroy(); closeSheets(); newChat(); mode = scenario; posts = []; checks = 0; writes = 0; revision++;
+    destroy(); closeSheets(); newChat(); mode = scenario; posts = []; checks = 0; writes = 0; lookups = []; revision++;
     await repo.load();
     document.getElementById('app').replaceChildren(await render());
     await wait(() => chat.config?.configured);
@@ -125,6 +145,20 @@ await test('异常正文不能变成可执行指令，也不会出现在网页�
   assert(chat.error.includes('没有生成完成'));
   assert(!document.querySelector('.assistant-log').textContent.includes('tool_calls'));
   assert(chat.messages.length === 1);
+});
+
+await test('对话查询空闲教室会传递日期时段和筛选，不产生记录写入', 'classrooms', async () => {
+  await sendChat('下午二教哪里有至少30座的空闲教室？');
+  assert(posts.length === 2 && lookups.length === 1 && !chat.error);
+  assert(lookups[0].start_time === '14:00' && lookups[0].end_time === '16:00' && lookups[0].min_seats === 30);
+  assert(lookups[0].buildings[0] === '二教');
+  await wait(() => document.querySelector('.assistant-log').textContent.includes('二教 301'));
+});
+
+await test('对话区分教室无数据和没有空闲教室', 'classrooms-missing', async () => {
+  await sendChat('查未来某天的空闲教室');
+  assert(lookups.length === 1 && !chat.error);
+  await wait(() => document.querySelector('.assistant-log').textContent.includes('没有完整教室数据'));
 });
 
 destroy();
