@@ -61,7 +61,7 @@ export async function render() {
     dataset: matchMedia('(min-width: 768px)').matches ? { initialFocus: 'true' } : {},
     onInput: () => { setChatDraft(input.value); sync(); fit(); },
     onKeydown: (event) => {
-      if (event.key === 'Enter' && !event.shiftKey && !isComposing(event) && matchMedia('(pointer: fine)').matches) {
+      if (event.key === 'Enter' && !event.shiftKey && !isComposing(event) && !chat.busy && matchMedia('(pointer: fine)').matches) {
         event.preventDefault();
         send(input.value);
       }
@@ -69,10 +69,11 @@ export async function render() {
   });
   const sendButton = el('button', { class: 'btn btn--primary', type: 'submit', text: '发送' });
   const stop = el('button', { class: 'btn', type: 'button', text: '停止回复', onClick: () => stopChat() });
+  const keyHint = el('span', { class: 'assistant-key-hint tiny faint' });
   const composer = el('form', { class: 'assistant-composer', onSubmit: (event) => { event.preventDefault(); send(input.value); } }, [
     input,
     el('div', { class: 'assistant-composer__bar' }, [
-      el('span', { class: 'assistant-key-hint tiny faint', text: 'Enter 发送 · Shift + Enter 换行' }),
+      keyHint,
       stop, sendButton,
     ]),
   ]);
@@ -94,7 +95,7 @@ export async function render() {
     sendButton.hidden = chat.busy;
     reset.hidden = !chat.messages.length;
     reset.disabled = chat.busy;
-    input.readOnly = chat.busy;
+    keyHint.textContent = chat.busy ? '回复时可先写下一条消息' : 'Enter 发送 · Shift + Enter 换行';
   }
   function fit() {
     input.style.height = 'auto';
