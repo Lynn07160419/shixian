@@ -115,6 +115,10 @@ def validate(snapshot):
             raise ValueError("schedule")
         dates.add(date)
         items = schedule.get("items")
+        if 'overlap_reason' in schedule and (not isinstance(schedule['overlap_reason'], str) or len(schedule['overlap_reason']) > 1000):
+            raise ValueError('schedule overlap reason')
+        if 'overlap_approval' in schedule and (not isinstance(schedule['overlap_approval'], str) or not re.fullmatch(r'[a-f0-9]{64}', schedule['overlap_approval'])):
+            raise ValueError('schedule overlap approval')
         if not isinstance(items, list) or not 1 <= len(items) <= 100:
             raise ValueError("schedule items")
         for item in items:
@@ -611,7 +615,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == 'check-schedule' and self.command == 'POST':
             draft = self.json_body(128 * 1024)
             if (not isinstance(draft.get('date'), str) or not isinstance(draft.get('items'), list)
-                    or len(draft['items']) > 100 or not all(isinstance(item, dict) and isinstance(item.get('time'), str) and len(item['time']) <= 50 for item in draft['items'])):
+                    or len(draft['items']) > 100 or not all(isinstance(item, dict) and isinstance(item.get('time'), str) and len(item['time']) <= 50
+                        and isinstance(item.get('text', ''), str) and len(item.get('text', '')) <= 2000 for item in draft['items'])
+                    or not isinstance(draft.get('overlap_reason', ''), str) or len(draft.get('overlap_reason', '')) > 1000):
                 raise RequestError(400, '安排表格式不正确。')
             self.reply(200, study.check_schedule(self._study_cookie, draft))
         elif path == 'courses' or re.fullmatch(r'courses/[a-f0-9]{32}', path):

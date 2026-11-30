@@ -9,6 +9,8 @@ export function validateSchedule(schedule) {
   }
   if (typeof title !== 'string' || !title.trim() || title.length > 300) throw new Error('请填写安排表标题。');
   if (!Array.isArray(items) || !items.length || items.length > 100) throw new Error('安排表需要包含 1 至 100 项安排。');
+  if (schedule.overlap_reason !== undefined && (typeof schedule.overlap_reason !== 'string' || schedule.overlap_reason.length > 1000)) throw new Error('指定时段的说明格式不正确。');
+  if (schedule.overlap_approval !== undefined && (typeof schedule.overlap_approval !== 'string' || !/^[a-f0-9]{64}$/.test(schedule.overlap_approval))) throw new Error('重叠安排的确认信息不正确。');
   for (const item of items) {
     if (!item || typeof item.text !== 'string' || !item.text.trim() || item.text.length > 2000
       || typeof item.time !== 'string' || item.time.length > 50 || typeof item.done !== 'boolean') {

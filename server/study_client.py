@@ -2,6 +2,8 @@
 
 from datetime import date, datetime, timedelta
 from http.cookies import CookieError, SimpleCookie
+import hashlib
+import hmac
 import json
 import re
 from urllib.error import URLError
@@ -97,8 +99,25 @@ class StudyClient:
 
     def check_schedule(self, cookie, schedule):
         calendar = self.calendar(cookie, schedule['date'], schedule['date'])
-        return {'connected': True, 'conflicts': timetable_conflicts(schedule, calendar['events']),
+        conflicts = timetable_conflicts(schedule, calendar['events'])
+        approval = self.overlap_approval(schedule, conflicts)
+        return {'connected': True, 'conflicts': conflicts, 'overlap_approval': approval,
                 'events': calendar['events'], 'revision': calendar['revision']}
+
+    def overlap_approval(self, schedule, conflicts):
+        reason = schedule.get('overlap_reason')
+        if (not isinstance(reason, str) or not reason.strip() or len(reason) > 1000
+                or not conflicts or any(not row.get('events') for row in conflicts)):
+            return None
+        # Bind consent to the reviewed plan and occupied occurrences, not every future conflict.
+        fields = ('id', 'version', 'date', 'original_date', 'start_time', 'end_time', 'title')
+        reviewed = [{'index': row['index'], 'events': sorted(
+            [{key: event.get(key) for key in fields} for event in row['events']],
+            key=lambda event: json.dumps(event, sort_keys=True))} for row in conflicts]
+        value = {'date': schedule['date'], 'reason': reason.strip(), 'conflicts': reviewed,
+                 'items': [[item['time'].strip(), item.get('text', '').strip()] for item in schedule['items']]}
+        raw = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()
+        return hmac.new(self.config['key'].encode(), b'schedule-overlap-v1:' + raw, hashlib.sha256).hexdigest()
 
     def validate_changes(self, cookie, previous, current):
         old = {row['date']: row for row in previous.get('schedules', [])}
@@ -109,6 +128,10 @@ class StudyClient:
                 continue
             result = self.check_schedule(cookie, row)
             if result['conflicts']:
+                approved = row.get('overlap_approval', '')
+                if (result['overlap_approval'] and isinstance(approved, str)
+                        and hmac.compare_digest(approved, result['overlap_approval'])):
+                    continue
                 event = next((event for conflict in result['conflicts'] for event in conflict.get('events', [])), None)
                 detail = f"：{event['start_time']}–{event['end_time']}「{event['title'] or '有事'}」" if event else ''
                 raise StudyError(422, '安排与课表时间冲突，请调整起止时间' + detail)

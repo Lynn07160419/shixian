@@ -105,8 +105,8 @@ export async function executeAssistantTool(call, tools, { expectedRevision } = {
   const cancelled = { ok: false, cancelled: true, summary: '已取消，未执行这项操作。' };
   switch (name) {
     case 'propose_schedule': {
-      await ensureScheduleAvailable(args);
-      const schedule = await confirmSchedule(args);
+      const availability = await ensureScheduleAvailable(args);
+      const schedule = await confirmSchedule(args, { availability });
       return schedule ? success(`已保存 ${schedule.date} 的安排`, `/schedules?date=${schedule.date}`, schedule)
         : { ...cancelled, summary: '安排尚未确认，可以继续调整。', draft: args };
     }

@@ -31,7 +31,7 @@ export function scheduleTable(schedule, { interactive = false, onChange } = {}) 
   ]);
 }
 
-export function confirmSchedule(draft) {
+export function confirmSchedule(draft, { availability } = {}) {
   const reviewedVersion = repo.scheduleOn(draft.date)?.updated_at || null;
   const preview = { ...draft, items: draft.items.map((item) => ({ ...item, done: false })) };
   validateSchedule(preview);
@@ -40,6 +40,8 @@ export function confirmSchedule(draft) {
     let saving = false;
     const finish = (value) => { if (!settled) { settled = true; resolve(value); } };
     const error = el('p', { class: 'form-error', role: 'alert' });
+    const overlap = el('div', { class: 'schedule-overlap small', hidden: true });
+    let reviewedApproval = availability?.overlap_approval || null;
     const confirm = el('button', { class: 'btn btn--primary', text: '就按这个安排', onClick: submit });
     const adjust = el('button', { class: 'btn', text: '再调整', onClick: () => dialog.close() });
     const dialog = sheet({
@@ -47,7 +49,20 @@ export function confirmSchedule(draft) {
       canDismiss: () => !saving, onClose: () => { if (!saving) finish(null); },
       footer: () => el('div', { class: 'row' }, [adjust, confirm]),
     });
-    dialog.body.append(scheduleTable(preview), error);
+    dialog.body.append(scheduleTable(preview), overlap, error);
+    function review(result) {
+      reviewedApproval = result?.overlap_approval || null;
+      overlap.hidden = !reviewedApproval;
+      overlap.replaceChildren();
+      if (reviewedApproval) {
+        overlap.append(el('p', { text: `按你的要求：${draft.overlap_reason}` }));
+        const rows = [...new Set(result.conflicts.flatMap(row => row.events || [])
+          .map(event => `${event.start_time}–${event.end_time}「${event.title || '有事'}」`))];
+        overlap.append(el('p', { text: `与已有占用重叠：${rows.join('、')}。确认后保留这些占用，并同时保存本次安排。` }));
+      }
+      confirm.textContent = reviewedApproval ? '仍按指定时间保存' : '就按这个安排';
+    }
+    review(availability);
     async function submit() {
       if (saving) return;
       saving = true;
@@ -55,8 +70,15 @@ export function confirmSchedule(draft) {
       confirm.textContent = '正在保存…';
       error.textContent = '';
       try {
-        await ensureScheduleAvailable(draft);
-        const saved = await repo.saveSchedule(draft, { expectedScheduleVersion: reviewedVersion });
+        const latest = await ensureScheduleAvailable(draft);
+        if (latest.overlap_approval && latest.overlap_approval !== reviewedApproval) {
+          review(latest);
+          error.textContent = '课表刚有变化，请核对上面的重叠时段，再确认保存。';
+          return;
+        }
+        const accepted = { ...draft };
+        if (latest.overlap_approval) accepted.overlap_approval = latest.overlap_approval;
+        const saved = await repo.saveSchedule(accepted, { expectedScheduleVersion: reviewedVersion });
         finish(saved);
         dialog.close();
       } catch (failure) {
@@ -64,6 +86,11 @@ export function confirmSchedule(draft) {
           if (!failure.outcome) {
             try {
               const latest = await checkSchedule(draft);
+              if (draft.overlap_reason?.trim() && latest.overlap_approval) {
+                review(latest);
+                error.textContent = '课表刚有变化，请核对上面的重叠时段，再确认保存。';
+                return;
+              }
               failure = new ScheduleConflict(draft, { ...latest, conflicts: latest.conflicts.length ? latest.conflicts : [{ index: 0, error: failure.message }] });
             } catch (unavailable) { error.textContent = unavailable.message; return; }
           }
@@ -77,7 +104,7 @@ export function confirmSchedule(draft) {
       } finally {
         saving = false;
         confirm.disabled = adjust.disabled = false;
-        confirm.textContent = '就按这个安排';
+        confirm.textContent = reviewedApproval ? '仍按指定时间保存' : '就按这个安排';
       }
     }
   });

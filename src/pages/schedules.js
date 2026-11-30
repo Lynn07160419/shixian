@@ -44,6 +44,7 @@ export async function render({ query = new URLSearchParams() } = {}) {
       el('button', { class: 'btn btn--sm', text: '调整安排', onClick: arrange }),
     ]), scheduleTable(schedule, { interactive: true, onChange: (index, done) => toggle(schedule, index, done) }),
     el('button', { class: 'btn btn--sm btn--danger schedule-delete', text: '删除这天的安排', onClick: remove }));
+    if (schedule.overlap_approval) body.append(el('p', { class: 'small muted', text: `已按你的要求保留重叠安排：${schedule.overlap_reason}` }));
     if (focusIndex !== null) body.querySelector(`[data-schedule-item="${focusIndex}"]`)?.focus({ preventScroll: true });
   }
   async function refreshTimetable(selected) {
@@ -52,7 +53,7 @@ export async function render({ query = new URLSearchParams() } = {}) {
       const result = await readTimetable({ start: selected, end: selected });
       if (date !== selected) return;
       busy.hidden = !result.events.length;
-      busy.replaceChildren(el('h2', { text: '课表占用 · 安排任务时避开' }), busyTimes(result.events));
+      busy.replaceChildren(el('h2', { text: '课表中的占用时间' }), busyTimes(result.events));
     } catch (error) {
       if (date !== selected) return;
       busy.hidden = false;

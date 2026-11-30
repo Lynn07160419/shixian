@@ -22,6 +22,10 @@
 
 查询回归运行 `SHIXIAN_STUDY_SITE=/path/to/study/site/dist node --test tests/classrooms.mjs` 及同环境的 `python -m unittest discover -s tests -p classrooms.py`。使用源平台真实引擎及独立 HTTP 样例，覆盖时点、全程空闲、连续课程课间、闭楼、容量楼层、分页、完整日期与访问验证；原课表联通测试同时覆盖查询身份和记录保留。
 
+安排默认避开占用，明确指定的重叠通过 `overlap_reason` 进入确认预览。`check-schedule` 使用已有桥接密钥签名当前日期、条目时间/文字、原因和冲突发生次序/版本，返回 `overlap_approval`；前端只在用户确认后保存该字段。保存时重新查阅占用并校验签名，旧确认不能批准新时间或新增占用。勾选完成不改变时间，可继续同步；普通备份保留这些可选字段，无 SQL 结构迁移。密钥轮换后，修改已有重叠安排时需要重新确认，原记录仍保留。
+
+发布模型相关代码时一并发布 `server/skills` 中的两份 `SKILL.md`；同步服务启动时固定加载它们。来源和许可在同目录的 `SOURCES.md`、`LICENSES.md`。这些规则指导任务分块、休息用餐和缓冲，不运行上游脚本或新增外部日历依赖。
+
 `owner_id` 在首次关联时从自习数据库按已确认用户名读取并固定保存。运行期间同时检查用户名和用户 ID；删除后重新注册同名账号不会继承原来的事线权限，不要在重启时重新按同名账号覆盖关联 ID。
 
 桥接服务只绑定 127.0.0.1:8802，所有操作都验证连接密钥，不配置任何公网 Nginx 转发。来源平台 Cookie `__Host-pku_session` 是 Secure、HttpOnly、Path=/，在同一个 IP 的 HTTPS 443 和 8443 端口间由浏览器共享。事线入口写请求继续检查自己的 Origin；桥接服务仅给已关联身份调用原课表 API，并由原 API 检查课程归属、CSRF 和版本号。

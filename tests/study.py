@@ -170,6 +170,56 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(self.request('PATCH','snapshot',cookie,body)[0],200)
         self.assertEqual(self.snapshot()['schedules'][0]['items'][0]['time'],'10:00–11:00')
 
+    def test_explicit_overlap_saves_only_the_reviewed_plan_and_survives_completion(self):
+        cookie=self.login();self.course(cookie)
+        original_courses=self.request('GET','study/courses',cookie)[1]['courses']
+        draft={'date':'2030-02-04','title':'用户指定安排','overlap_reason':'用户要求值班期间背单词',
+               'items':[{'time':'09:30–10:30','text':'背单词，含休息','done':False}]}
+        approval=self.request('POST','study/check-schedule',cookie,draft)[1]['overlap_approval']
+        self.assertEqual(len(approval),64)
+        plan={**draft,'id':1,'created_at':'2030-01-01T00:00:00Z','overlap_approval':approval}
+        body={'revision':0,'requestId':'fixture-explicit-overlap-save','changes':{'schedules':{'put':[plan],'remove':[]}},'sequences':{'schedules':1}}
+        plan['overlap_approval']='0'*64
+        self.assertEqual(self.request('PATCH','snapshot',cookie,body)[0],422)
+        plan['overlap_approval']=approval
+        self.assertEqual(self.request('PATCH','snapshot',cookie,body)[0],200)
+        self.assertEqual(self.snapshot()['schedules'][0]['overlap_approval'],approval)
+        plan['items'][0]['done']=True
+        body.update(revision=1,requestId='fixture-explicit-overlap-done')
+        self.assertEqual(self.request('PATCH','snapshot',cookie,body)[0],200)
+        self.assertTrue(self.snapshot()['schedules'][0]['items'][0]['done'])
+        self.assertEqual(self.request('GET','study/courses',cookie)[1]['courses'],original_courses)
+        plan['items'][0]['time']='09:40–10:40'
+        body.update(revision=2,requestId='fixture-explicit-overlap-reused')
+        self.assertEqual(self.request('PATCH','snapshot',cookie,body)[0],422)
+        self.assertEqual(self.snapshot()['schedules'][0]['items'][0]['time'],'09:30–10:30')
+
+    def test_overlap_approval_is_invalidated_by_a_new_occupied_occurrence(self):
+        cookie=self.login();self.course(cookie)
+        draft={'date':'2030-02-04','title':'指定安排','overlap_reason':'明确要求重叠',
+               'items':[{'time':'09:30–10:30','text':'测试任务','done':False}]}
+        approval=self.request('POST','study/check-schedule',cookie,draft)[1]['overlap_approval']
+        self.course(cookie)
+        latest=self.request('POST','study/check-schedule',cookie,draft)[1]['overlap_approval']
+        self.assertNotEqual(approval,latest)
+        plan={**draft,'id':1,'created_at':'2030-01-01T00:00:00Z','overlap_approval':approval}
+        body={'revision':0,'requestId':'fixture-new-busy-occurrence','changes':{'schedules':{'put':[plan],'remove':[]}},'sequences':{'schedules':1}}
+        self.assertEqual(self.request('PATCH','snapshot',cookie,body)[0],422)
+        self.assertEqual(self.snapshot(),self.original)
+        plan['overlap_approval']=latest
+        self.assertEqual(self.request('PATCH','snapshot',cookie,body)[0],200)
+
+    def test_explicit_overlap_does_not_bypass_invalid_time_or_missing_reason(self):
+        cookie=self.login();self.course(cookie)
+        draft={'date':'2030-02-04','items':[{'time':'09:30–10:30','text':'任务'}]}
+        self.assertIsNone(self.request('POST','study/check-schedule',cookie,draft)[1]['overlap_approval'])
+        draft['overlap_reason']='用户要求重叠'
+        for time in ['上午','29:00–30:00','10:30–09:30']:
+            draft['items'][0]['time']=time
+            result=self.request('POST','study/check-schedule',cookie,draft)[1]
+            self.assertTrue(result['conflicts'])
+            self.assertIsNone(result['overlap_approval'])
+
     def test_bad_gateway_key_and_unsupported_routes_cannot_access_account_data(self):
         connection=HTTPConnection('127.0.0.1',self.transport.server_port)
         self.addCleanup(connection.close)

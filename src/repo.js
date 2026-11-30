@@ -758,7 +758,7 @@ export function listSchedules() {
 
 export function scheduleOn(date) { return state.schedules.find((row) => row.date === date) || null; }
 
-export function saveSchedule({ date, title, items }, { expectedRevision, expectedScheduleVersion } = {}) {
+export function saveSchedule({ date, title, items, overlap_reason, overlap_approval }, { expectedRevision, expectedScheduleVersion } = {}) {
   return mutate((data) => {
     const previous = data.schedules.find((row) => row.date === date);
     if (expectedScheduleVersion !== undefined && (previous?.updated_at || null) !== expectedScheduleVersion) {
@@ -778,6 +778,10 @@ export function saveSchedule({ date, title, items }, { expectedRevision, expecte
           todo_id: todo?.id || null, done: todo ? todo.done : old?.done || false };
       }),
     };
+    if (overlap_reason?.trim() && overlap_approval) {
+      schedule.overlap_reason = overlap_reason.trim();
+      schedule.overlap_approval = overlap_approval;
+    }
     validateSchedule(schedule);
     if (previous) replaceRow(data, 'schedules', schedule);
     else data.schedules = [...data.schedules, schedule];

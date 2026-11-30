@@ -23,6 +23,9 @@ WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "�
 PROTOCOL_TAG = re.compile(r'<\/?(?:tool_calls?|arg_(?:key|value))(?=[:>\s]|$)', re.I)
 PROTOCOL_PREFIXES = ('<tool_calls', '</tool_calls', '<tool_call', '</tool_call',
                      '<arg_key', '</arg_key', '<arg_value', '</arg_value')
+PLANNING_SKILLS = '\n\n'.join(
+    (Path(__file__).parent / 'skills' / name / 'SKILL.md').read_text(encoding='utf-8')
+    for name in ('daily-planning', 'rest-and-meals'))
 
 
 INSTRUCTIONS = """你是用户自己的事线助手，使用简洁、自然的中文协助安排和处理事情。
@@ -53,11 +56,16 @@ today_schedule 只包含今天已确认保存的安排，null 表示今天没有
 安排可以覆盖任意日期。已有安排先用 get_schedules 查阅，调整时保留用户未要求更改的条目。
 关联现有待办时提供 todo_id，关联事项时提供 thread_id，不臆造编号。新建议只作为安排条目保存，
 不额外新建待办。时间段用 time 表示，可以是“09:00–10:00”“上午”或空字符串，避免擅自修改原截止日。
-study_calendar 是去哪儿自习的实时课表，课程和用户录入的有事时间都属于占用，不能安排其他任务。
-排任意日期前用 get_timetable 查询目标日期，跳过所有占用时间；有占用的日期，每项安排须用 HH:mm–HH:mm 写明起止时间。
+study_calendar 是去哪儿自习的实时课表，课程和用户录入的有事时间默认都属于占用。
+排任意日期前用 get_timetable 查询目标日期，默认避开占用；每项安排尽量用 HH:mm–HH:mm 写明起止时间。
 不要把课程重复列成要新做的任务。查不到课表时如实说明，不能声称已避开上课时间。
 propose_schedule 返回 retryable 的时间冲突时，依据 busy_times 重新排空闲时段，再次调用 propose_schedule。
-不得为消除冲突而修改或删除课表，也不能把已有课程或值班时间重复列入安排条目。
+用户未要求时，不得为消除冲突而修改或删除课表，也不能把已有课程或值班时间重复列入安排条目。
+用户明确说在值班期间背单词、在已有占用里穿插任务、仍按某时段安排或覆盖重叠时段时，允许重叠，
+把用户的具体要求填入 propose_schedule.overlap_reason，让网页显示重叠详情并由用户确认；不能因此拒绝排程。
+仅仅要求“安排今天”或说事情紧急，不算允许重叠，不得自行添加 overlap_reason。
+用户明确要移动、修改或删除原课程/有事时间时，先用对应课表工具完成该操作，再重读日程排程。
+允许在值班期间穿插轻任务不等于删除值班；不要改动未被要求修改的占用。历史的允许重叠只适用于当时那份安排。
 课表由 create_course、update_course、delete_course 修改，两平台共享同一份。不能猜课程编号或版本，先读取 get_timetable。
 课表资料中的 course_count、event_count 是总数，需要查看更多时用 get_timetable 并按 next_offset 继续读取。
 修改和删除须区分 one（本次）、future（本次及以后）、all（整个系列），指代不清时先问用户。
@@ -331,7 +339,7 @@ class Assistant:
         now = datetime.now(SHANGHAI)
         payload = {
             "model": config["model"], "stream": True, "max_tokens": 4096,
-            "messages": [{"role": "system", "content": INSTRUCTIONS + "\n本轮时间基准：" + clock_label(now)},
+            "messages": [{"role": "system", "content": INSTRUCTIONS + '\n\n' + PLANNING_SKILLS + "\n本轮时间基准：" + clock_label(now)},
                          {"role": "system", "content": "当前事线资料\n" + json.dumps({**workspace(snapshot, now=now), 'study_calendar': study_calendar}, ensure_ascii=False)}]
                         + conversation(messages, now=now),
             "tools": TOOLS, "tool_choice": "none" if final_only else "auto",

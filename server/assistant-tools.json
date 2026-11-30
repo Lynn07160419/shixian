@@ -575,7 +575,7 @@
     "type": "function",
     "function": {
       "name": "propose_schedule",
-      "description": "拟定或修改某天的完整安排。网页展示预览，用户点“就按这个安排”后保存到安排表页面。同一天的新版本会更新原安排。",
+      "description": "拟定或修改某天的完整安排，留出休息、吃饭和缓冲。默认避开课表；只有用户明确要求在占用时段穿插任务或覆盖安排时才填写overlap_reason，页面列出重叠供确认。用户确认后保存，同日更新原安排。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -626,6 +626,12 @@
               ],
               "additionalProperties": false
             }
+          },
+          "overlap_reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": "仅用户明确允许重叠时填写，准确概括用户要求，例如“用户要求在值班期间背单词”。不是自动避让失败后的通用开关。"
           }
         },
         "required": [

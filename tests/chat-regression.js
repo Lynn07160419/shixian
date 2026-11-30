@@ -24,7 +24,13 @@ window.fetch = async (resource, options = {}) => {
   const method = options.method || 'GET';
   if (!path.startsWith('/api/shixian/')) return nativeFetch(resource, options);
   if (path.endsWith('/snapshot')) {
-    assert(method === 'GET', '测试不应写入任何记录');
+    if (method === 'PATCH' && ['overlap-save', 'overlap-race'].includes(mode)) {
+      const body = JSON.parse(options.body), plan = body.changes.schedules.put[0];
+      assert(plan.overlap_reason && plan.overlap_approval === (mode === 'overlap-race' ? 'b' : 'a').repeat(64), '没有保存用户确认的重叠信息');
+      snapshot.schedules = [plan]; writes++; revision++;
+      return Response.json({ revision });
+    }
+    assert(method === 'GET', '测试不应写入非样例记录');
     return Response.json({ snapshot, revision });
   }
   if (path.endsWith('/assistant')) {
@@ -32,6 +38,12 @@ window.fetch = async (resource, options = {}) => {
     assert(method === 'POST');
     const body = JSON.parse(options.body); posts.push(body);
     const index = posts.length;
+    if (mode.startsWith('overlap-')) {
+      if (index === 1) return reply({ content: '', tool_calls: [{ id: 'overlap-plan', type: 'function', function: {
+        name: 'propose_schedule', arguments: JSON.stringify({ ...plan('10:30–11:30'), overlap_reason: '用户要求在测试值班期间背单词' }),
+      } }] });
+      return reply({ content: mode === 'overlap-cancel' ? '未保存。' : '已保存指定时段的安排。' });
+    }
     if (mode === 'classrooms' || mode === 'classrooms-missing') {
       if (index === 1) return reply({ content: '', tool_calls: [{ id: 'rooms-1', type: 'function', function: {
         name: 'query_classrooms', arguments: JSON.stringify({ date, start_time: '14:00', end_time: '16:00', buildings: ['二教'], min_seats: 30 }),
@@ -58,6 +70,11 @@ window.fetch = async (resource, options = {}) => {
   if (path.endsWith('/study/check-schedule')) {
     checks++;
     const draft = JSON.parse(options.body);
+    if (mode.startsWith('overlap-')) {
+      const changed = mode === 'overlap-race' && checks >= 2;
+      const event = changed ? { ...busy, title: '测试值班刚更新', start_time: '09:30' } : busy;
+      return Response.json({ connected: true, events: [event], conflicts: [{ index: 0, error: '时间重叠', events: [event] }], overlap_approval: (changed ? 'b' : 'a').repeat(64) });
+    }
     const overlap = mode === 'confirmation' && checks >= 2 ? { ...busy, start_time: '12:00', end_time: '13:00' } : busy;
     const conflict = draft.items[0].time === '10:30–11:30' || mode === 'confirmation' && checks === 2;
     return Response.json({ connected: true, events: [overlap], conflicts: conflict ? [{ index: 0, error: '时间冲突', events: [overlap] }] : [] });
@@ -75,12 +92,13 @@ window.fetch = async (resource, options = {}) => {
 async function test(name, scenario, run) {
   const line = document.createElement('li'); document.getElementById('results').append(line);
   try {
-    destroy(); closeSheets(); newChat(); mode = scenario; posts = []; checks = 0; writes = 0; lookups = []; revision++;
+    destroy(); closeSheets(); newChat(); mode = scenario; posts = []; checks = 0; writes = 0; lookups = []; snapshot.schedules = []; revision++;
     await repo.load();
     document.getElementById('app').replaceChildren(await render());
     await wait(() => chat.config?.configured);
     await run();
-    assert(writes === 0 && !snapshot.schedules.length, '改变了原有记录');
+    const saved = ['overlap-save', 'overlap-race'].includes(mode);
+    assert(writes === (saved ? 1 : 0) && snapshot.schedules.length === (saved ? 1 : 0), '写入了非预期的样例记录');
     results.push(true); line.textContent = '通过 · ' + name;
   } catch (error) { results.push(false); line.textContent = '失败 · ' + name + '：' + error.message; line.className = 'fail'; }
 }
@@ -159,6 +177,35 @@ await test('对话区分教室无数据和没有空闲教室', 'classrooms-missi
   await sendChat('查未来某天的空闲教室');
   assert(lookups.length === 1 && !chat.error);
   await wait(() => document.querySelector('.assistant-log').textContent.includes('没有完整教室数据'));
+});
+
+await test('明确要求的重叠安排展示占用和原因，取消不保存', 'overlap-cancel', async () => {
+  const pending = sendChat('在测试值班期间背单词');
+  await wait(() => document.querySelector('.schedule-overlap')?.textContent.includes('10:10–12:00'));
+  assert(document.querySelector('.schedule-overlap').textContent.includes('用户要求'));
+  assert([...document.querySelectorAll('.sheet button')].some(b => b.textContent === '仍按指定时间保存'));
+  cancel(); await pending;
+  assert(writes === 0);
+});
+
+await test('确认后保存指定重叠时段和确认信息，不修改课表', 'overlap-save', async () => {
+  const pending = sendChat('明确按重叠时段安排');
+  await wait(() => !!document.querySelector('.sheet .schedule-overlap'));
+  [...document.querySelectorAll('.sheet button')].find(b => b.textContent === '仍按指定时间保存').click();
+  await pending;
+  assert(snapshot.schedules[0].overlap_approval === 'a'.repeat(64));
+  assert(posts.length === 2 && writes === 1 && !chat.error);
+});
+
+await test('确认前占用变化会更新说明并等待再次确认，不沿用旧确认', 'overlap-race', async () => {
+  const pending = sendChat('按指定重叠时段安排');
+  await wait(() => !!document.querySelector('.sheet .schedule-overlap'));
+  const save = [...document.querySelectorAll('.sheet button')].find(b => b.textContent === '仍按指定时间保存');
+  save.click();
+  await wait(() => document.querySelector('.sheet .form-error')?.textContent.includes('课表刚有变化'));
+  assert(writes === 0 && document.querySelector('.schedule-overlap').textContent.includes('测试值班刚更新'));
+  save.click(); await pending;
+  assert(writes === 1 && snapshot.schedules[0].overlap_approval === 'b'.repeat(64));
 });
 
 destroy();

@@ -332,6 +332,8 @@ button.work-todo__text:hover > span:first-child, button.todo__text:hover { text-
 .schedule-table__item { display: flex; align-items: flex-start; gap: 12px; overflow-wrap: anywhere; }
 .schedule-table a { color: var(--accent-ink); }
 .schedule-table a:hover { text-decoration: underline; text-underline-offset: .2em; }
+.schedule-overlap { margin-top: 16px; color: var(--ink-2); line-height: 1.7; overflow-wrap: anywhere; }
+.schedule-overlap p + p { margin-top: 6px; }
 .schedule-table tr[data-done="true"] .schedule-table__item > :last-child { color: var(--ink-3); text-decoration: line-through; }
 .schedule-check { position: relative; flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin-top: 3px; border: 1px solid var(--line-strong); border-radius: 3px; font-size: 13px; line-height: 1; }
 .schedule-check::after { content: ''; position: absolute; inset: -10px; }

@@ -42,13 +42,13 @@ export class ScheduleConflict extends Error {
       ok: false, retryable: true, code: this.code, error: this.message, date: draft.date,
       busy_times: result.events.map(({ date, title, start_time, end_time }) => ({ date, title, start_time, end_time })),
       conflicts: result.conflicts.map(({ index, error }) => ({ index, error })),
-      instruction: '课表保留不动。只重新安排空闲时段的事项，不能把课程或有事时间重复列入安排表；调整后再次调用 propose_schedule 供用户确认。',
+      instruction: '默认保留课表，只重排空闲时段。只有用户明确要求在占用期间穿插任务、覆盖时段或保留既有重叠安排时，才带 overlap_reason 原因重新调用 propose_schedule，由用户确认；不能擅自改删课表。',
     };
   }
 }
 
 export async function ensureScheduleAvailable(draft) {
   const result = await checkSchedule(draft);
-  if (result.conflicts.length) throw new ScheduleConflict(draft, result);
+  if (result.conflicts.length && !(draft.overlap_reason?.trim() && result.overlap_approval)) throw new ScheduleConflict(draft, result);
   return result;
 }
