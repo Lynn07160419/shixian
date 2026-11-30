@@ -775,7 +775,8 @@ export function saveSchedule({ date, title, items, overlap_reason, overlap_appro
         if (item.todo_id && !todo && old?.todo_id !== item.todo_id) throw new Error('关联的待办已不存在，请重新安排。');
         if (item.thread_id && !thread && old?.thread_id !== item.thread_id) throw new Error('关联的事项已不存在，请重新安排。');
         return { time: item.time.trim(), text: item.text.trim(), thread_id: thread?.id || null,
-          todo_id: todo?.id || null, done: todo ? todo.done : old?.done || false };
+          todo_id: todo?.id || null, done: todo ? todo.done : old?.done || false,
+          ...(item.focus ? { focus: { ...item.focus } } : {}) };
       }),
     };
     if (overlap_reason?.trim() && overlap_approval) {

@@ -12,6 +12,7 @@ import { render as settings } from '../src/pages/settings.js';
 import { start } from '../src/router.js';
 import { executeAssistantTool } from '../src/assistant-actions.js';
 import { render as schedules } from '../src/pages/schedules.js';
+import { scheduleDraftPreview } from '../src/components/schedule.js';
 const results = [];
 const assert = (value, message = '断言失败') => { if (!value) throw new Error(message); };
 const equal = (a, b) => assert(JSON.stringify(a) === JSON.stringify(b), `${JSON.stringify(a)} ≠ ${JSON.stringify(b)}`);
@@ -56,7 +57,7 @@ async function run() {
   const assistantAction = (name, args, expectedRevision = repo.revision()) => executeAssistantTool({
     id: 'regression-action', function: { name, arguments: JSON.stringify(args) },
   }, assistantTools, { expectedRevision });
-  await test('安排先确认再保存，勾选关联待办，备份恢复后按日期保留', async () => {
+  await test('草案先展示再保存，勾选关联待办，备份恢复后按日期保留', async () => {
     const owner = await thread('保留的事项');
     const todo = await repo.addTodo(owner.id, '处理申请');
     await repo.recordEntry({ content: '保留的进展', threadIds: [owner.id], attachments: [{ name: '原附件.txt', blob: new Blob(['原附件']) }] });
@@ -64,17 +65,14 @@ async function run() {
       { time: '09:00–10:00', text: '处理申请', todo_id: todo.id, thread_id: owner.id },
       { time: '下午', text: '留出整理时间' },
     ] };
-    const cancelled = assistantAction('propose_schedule', plan);
-    await waitFor(() => !!document.querySelector('.sheet .schedule-table'));
+    const proposed = await assistantAction('propose_schedule', plan);
+    assert(proposed.proposed && proposed.ok);
     equal(repo.listSchedules().length, 0);
-    button(document.querySelector('.sheet'), '再调整').click();
-    assert((await cancelled).cancelled);
-    equal(repo.listSchedules().length, 0);
-    const confirming = assistantAction('propose_schedule', plan);
-    await waitFor(() => !!document.querySelector('.sheet .schedule-table'));
+    const preview = scheduleDraftPreview(proposed.draft);
+    mount(preview.node);
     await repo.addTodo(null, '确认前保存的另一项待办');
-    button(document.querySelector('.sheet'), '就按这个安排').click();
-    assert((await confirming).ok);
+    button(preview.node, '保存安排').click();
+    await waitFor(() => repo.listSchedules().length === 1);
     const saved = repo.scheduleOn(plan.date);
     mount(await schedules({ query: new URLSearchParams({ date: plan.date }) }));
     document.querySelector('.schedule-check').click();

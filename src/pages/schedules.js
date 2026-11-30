@@ -7,7 +7,6 @@ import { confirmDialog, toast } from '../ui.js';
 import { setChatDraft } from '../assistant.js';
 import * as repo from '../repo.js';
 import { readTimetable } from '../study.js';
-import { busyTimes } from './timetable.js';
 
 export async function render({ query = new URLSearchParams() } = {}) {
   const page = el('div', { class: 'overview-page schedule-page' });
@@ -24,7 +23,7 @@ export async function render({ query = new URLSearchParams() } = {}) {
   page.append(topbar({ back: true, title: '安排表' }), dates, busy, body);
 
   function arrange() {
-    setChatDraft(`${repo.scheduleOn(date) ? '帮我调整' : '帮我拟定'} ${date} 的安排表，结合事线中的事项和待办，先让我确认。`);
+    setChatDraft(`${repo.scheduleOn(date) ? '帮我调整' : '帮我拟定'} ${date} 的完整全天安排表，把课程、值班和我的任务合在一张表里，按几点到几点做什么列清楚。`);
     go('/assistant');
   }
   function paint(focusIndex = null) {
@@ -52,8 +51,11 @@ export async function render({ query = new URLSearchParams() } = {}) {
     try {
       const result = await readTimetable({ start: selected, end: selected });
       if (date !== selected) return;
-      busy.hidden = !result.events.length;
-      busy.replaceChildren(el('h2', { text: '课表中的占用时间' }), busyTimes(result.events));
+      busy.hidden = true;
+      const schedule = repo.scheduleOn(selected);
+      if (schedule) body.querySelector('.schedule-table')?.replaceWith(scheduleTable(schedule, {
+        events: result.events, interactive: true, onChange: (index, done) => toggle(schedule, index, done),
+      }));
     } catch (error) {
       if (date !== selected) return;
       busy.hidden = false;

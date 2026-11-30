@@ -575,7 +575,7 @@
     "type": "function",
     "function": {
       "name": "propose_schedule",
-      "description": "拟定或修改某天的完整安排，留出休息、吃饭和缓冲。默认避开课表；只有用户明确要求在占用时段穿插任务或覆盖安排时才填写overlap_reason，页面列出重叠供确认。用户确认后保存，同日更新原安排。",
+      "description": "生成或更新对话中的同一张完整全天安排表，立即返回，不等待弹窗确认。界面自动合并真实课程和值班。用户可继续聊天调整，满意后点保存。items包含当天全部自主任务，不重复创建课表；净学习和休息用focus给程序计算。明确要求值班期间刷词等时填overlap_reason，不能擅自挪到晚上。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -592,7 +592,7 @@
           },
           "items": {
             "type": "array",
-            "minItems": 1,
+            "minItems": 0,
             "items": {
               "type": "object",
               "properties": {
@@ -618,6 +618,33 @@
                     "null"
                   ],
                   "minimum": 1
+                },
+                "focus": {
+                  "type": "object",
+                  "description": "学习/专注任务的净分钟与休息节奏。程序生成分段，text只写短任务名。例如净学60、每25休5需要70分钟。",
+                  "properties": {
+                    "work_minutes": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 480
+                    },
+                    "session_minutes": {
+                      "type": "integer",
+                      "minimum": 5,
+                      "maximum": 90
+                    },
+                    "break_minutes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 30
+                    }
+                  },
+                  "required": [
+                    "work_minutes",
+                    "session_minutes",
+                    "break_minutes"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [

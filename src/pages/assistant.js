@@ -1,8 +1,8 @@
 import { el, isComposing } from '../dom.js';
 import { followLink } from '../router.js';
 import { topbar, bindStickyTopbar } from '../components/topbar.js';
-import { chat, watchChat, setChatDraft, sendChat, continueChat, stopChat, newChat, readAssistantConfig } from '../assistant.js';
-import { scheduleTable } from '../components/schedule.js';
+import { chat, watchChat, setChatDraft, sendChat, continueChat, stopChat, newChat, readAssistantConfig, markScheduleSaved } from '../assistant.js';
+import { scheduleDraftPreview } from '../components/schedule.js';
 import { assistantText } from '../assistant-protocol.js';
 
 let disconnect = null;
@@ -48,11 +48,11 @@ export async function render() {
   const retry = el('button', { class: 'btn btn--primary', text: '继续回复', onClick: () => continueChat() });
   const errorText = el('p', { role: 'alert' });
   const error = el('div', { class: 'assistant-error' }, [errorText, retry]);
-  const start = el('button', { class: 'btn btn--primary', text: '看看今天要做什么', onClick: () => send('今天有什么事情需要做？请结合到期日和最新进展帮我安排。') });
+  const start = el('button', { class: 'btn btn--primary', text: '安排今天', onClick: () => send('给我今天一张完整的全天安排表，按几点到几点做什么列清楚，把课程、值班、我的任务、吃饭和休息都放在同一张表里。') });
   const unavailable = el('p', { class: 'small muted', text: '智能对话暂未启用。', hidden: true });
   const welcome = el('div', { class: 'assistant-welcome' }, [
-    el('h1', { text: '把手头的事聊清楚' }),
-    el('p', { class: 'muted', text: '可以问今天先做什么、哪里有空闲教室，也可以直接说要修改哪些记录。' }),
+    el('h1', { text: '每天一张安排表' }),
+    el('p', { class: 'muted', text: '告诉我今天要做的事，或直接说要怎么调整。' }),
     start,
   ]);
   const input = el('textarea', {
@@ -81,6 +81,7 @@ export async function render() {
   const reset = el('button', { class: 'btn btn--sm', text: '新对话', onClick: () => { newChat(); input.value = ''; fit(); } });
   page.append(topbar({ back: true, title: '事线对话', actions: [reset] }), welcome, unavailable, log, activity, error, dock);
   let scheduled = false;
+  let planKey = null, planView = null;
   disconnect = watchChat(() => {
     if (scheduled) return;
     scheduled = true;
@@ -113,27 +114,36 @@ export async function render() {
     errorText.textContent = chat.error;
     retry.hidden = chat.busy || !chat.config?.configured;
     log.replaceChildren();
+    let latestPlan = null;
     for (const message of chat.messages) {
       if (message.role === 'tool') {
         let result;
         try { result = JSON.parse(message.content); } catch { continue; }
         if (result.retryable) continue;
+        if (result.proposed && result.draft) { latestPlan = { result, callId: message.tool_call_id }; continue; }
         if (!result.summary && !result.error) continue;
         const row = el('div', { class: 'assistant-result', dataset: { result: result.ok ? 'success' : result.cancelled ? 'cancelled' : 'error' } });
         row.appendChild(result.ok && result.path
           ? recordLink(result.summary + ' ›', result.path, `assistant:result:${message.tool_call_id}`)
           : el('span', { text: result.summary || result.error }));
         log.appendChild(row);
-        if (result.draft) log.appendChild(el('section', { class: 'schedule-draft', 'aria-label': '尚未确认的安排' }, [
-          el('p', { class: 'small muted', text: `${result.draft.date} · ${result.draft.title}` }),
-          scheduleTable({ ...result.draft, items: result.draft.items.map((item) => ({ ...item, done: false })) }),
-        ]));
       } else if (message.content?.trim()) {
         log.appendChild(el('article', { class: `assistant-message assistant-message--${message.role}`,
           'aria-label': message.role === 'user' ? '你' : '事线助手' }, [richText(message.role === 'assistant' ? assistantText(message.content) : message.content)]));
       }
     }
     if (chat.partial) log.appendChild(el('article', { class: 'assistant-message assistant-message--assistant' }, [richText(assistantText(chat.partial, { partial: true }))]));
+    if (latestPlan) {
+      const key = latestPlan.callId + JSON.stringify(latestPlan.result.draft);
+      if (planKey !== key) {
+        planKey = key;
+        planView = scheduleDraftPreview(latestPlan.result.draft, {
+          saved: !!latestPlan.result.saved, onSaved: schedule => markScheduleSaved(latestPlan.callId, schedule),
+        });
+      }
+      planView.setBusy(chat.busy);
+      log.appendChild(planView.node);
+    } else { planKey = null; planView = null; }
     if (input.value !== chat.draft) input.value = chat.draft;
     sync();
     fit();

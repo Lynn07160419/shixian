@@ -8,7 +8,7 @@ export function validateSchedule(schedule) {
     throw new Error('请选择有效的安排日期。');
   }
   if (typeof title !== 'string' || !title.trim() || title.length > 300) throw new Error('请填写安排表标题。');
-  if (!Array.isArray(items) || !items.length || items.length > 100) throw new Error('安排表需要包含 1 至 100 项安排。');
+  if (!Array.isArray(items) || items.length > 100) throw new Error('安排表最多包含 100 项自主安排。');
   if (schedule.overlap_reason !== undefined && (typeof schedule.overlap_reason !== 'string' || schedule.overlap_reason.length > 1000)) throw new Error('指定时段的说明格式不正确。');
   if (schedule.overlap_approval !== undefined && (typeof schedule.overlap_approval !== 'string' || !/^[a-f0-9]{64}$/.test(schedule.overlap_approval))) throw new Error('重叠安排的确认信息不正确。');
   for (const item of items) {
@@ -19,5 +19,102 @@ export function validateSchedule(schedule) {
     for (const key of ['thread_id', 'todo_id']) {
       if (item[key] != null && (!Number.isSafeInteger(item[key]) || item[key] < 1)) throw new Error('安排的关联编号不正确。');
     }
+    if (item.focus !== undefined) focusSegments(item);
   }
+}
+
+export function minuteOfDay(time) {
+  const match = /^(\d{1,2}):([0-5]\d)$/.exec(time);
+  if (!match) return null;
+  const value = Number(match[1]) * 60 + Number(match[2]);
+  return value <= 1440 ? value : null;
+}
+export const timeOfDay = (minute) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+export function timeRange(time) {
+  const values = String(time).split(/\s*[–—~～至到-]\s*/);
+  if (values.length !== 2) return null;
+  const [start, end] = values.map(minuteOfDay);
+  return start !== null && end !== null && end > start ? [start, end] : null;
+}
+
+export function focusSegments(item) {
+  const focus = item.focus;
+  if (focus === undefined) return null;
+  const range = timeRange(item.time);
+  if (!focus || typeof focus !== 'object' || Array.isArray(focus)
+    || Object.keys(focus).some(key => !['work_minutes', 'session_minutes', 'break_minutes'].includes(key))
+    || !Number.isSafeInteger(focus.work_minutes) || focus.work_minutes < 1 || focus.work_minutes > 480
+    || !Number.isSafeInteger(focus.session_minutes) || focus.session_minutes < 5 || focus.session_minutes > 90
+    || !Number.isSafeInteger(focus.break_minutes) || focus.break_minutes < 0 || focus.break_minutes > 30 || !range) {
+    throw new Error('学习任务请提供有效的起止时间、净学习分钟、每段分钟和休息分钟。');
+  }
+  const needed = focus.work_minutes + Math.floor((focus.work_minutes - 1) / focus.session_minutes) * focus.break_minutes;
+  if (needed > range[1] - range[0]) throw new Error(`「${item.text}」净学习 ${focus.work_minutes} 分钟加休息至少需要 ${needed} 分钟，当前时段只有 ${range[1] - range[0]} 分钟。`);
+  const result = [];
+  let cursor = range[0], remaining = focus.work_minutes;
+  while (remaining > 0) {
+    const amount = Math.min(remaining, focus.session_minutes);
+    result.push({ start: cursor, end: cursor + amount, kind: 'focus' });
+    cursor += amount; remaining -= amount;
+    if (remaining && focus.break_minutes) {
+      result.push({ start: cursor, end: cursor + focus.break_minutes, kind: 'break' });
+      cursor += focus.break_minutes;
+    }
+  }
+  if (cursor < range[1]) result.push({ start: cursor, end: range[1], kind: 'buffer' });
+  return result;
+}
+
+export function prepareScheduleDraft(draft) {
+  const value = { ...draft, items: draft.items.map(item => ({ ...item, done: false })) };
+  try {
+    validateSchedule(value);
+    for (const item of value.items) {
+      const detailedTimes = item.text.match(/\d{1,2}:[0-5]\d\s*[–—~-]\s*\d{1,2}:[0-5]\d/g) || [];
+      if (detailedTimes.length > 1 || !item.focus && /(?:净[学习工作]*\s*\d|每\s*\d+\s*(?:min|分钟)|番茄钟)/i.test(item.text)) {
+        throw new Error(`「${item.text.slice(0, 30)}」请只写任务名称，并用 focus 填净学习、每段和休息分钟；具体分段由程序计算，不在文字中手写。`);
+      }
+    }
+    for (let i = 0; i < value.items.length; i++) {
+      const a = timeRange(value.items[i].time);
+      if (!a) continue;
+      for (let j = i + 1; j < value.items.length; j++) {
+        const b = timeRange(value.items[j].time);
+        if (b && a[0] < b[1] && a[1] > b[0]) throw new Error(`「${value.items[i].text}」与「${value.items[j].text}」时间重叠，请分开安排；用户明确同时进行的活动合成一个条目。`);
+      }
+    }
+  } catch (error) {
+    error.code = 'schedule_plan';
+    error.outcome = { ok: false, retryable: true, code: error.code, error: error.message,
+      instruction: '保留用户指定日期、地点和时段。学习净时长和番茄钟填入 focus，任务名称用短文字；修正后重新调用 propose_schedule，不询问用户重复确认原要求。' };
+    throw error;
+  }
+  return { ...value, items: value.items.map(({ done, ...item }) => item) };
+}
+
+/** Source calendar occurrences are display rows; they are never copied into personal tasks. */
+export function dailyScheduleRows(schedule, events = []) {
+  const fixed = events.filter(event => event.date === schedule.date).map(event => ({
+    time: `${event.start_time}–${event.end_time}`, text: event.title || '有事', fixed: true,
+    place: [event.building, event.room].filter(Boolean).join(' ') || event.place || '',
+    start: minuteOfDay(event.start_time), end: minuteOfDay(event.end_time),
+  }));
+  const rows = [];
+  for (const [index, item] of schedule.items.entries()) {
+    const segments = focusSegments(item);
+    if (segments) {
+      let first = true;
+      for (const segment of segments) {
+        rows.push({ ...item, ...segment, time: `${timeOfDay(segment.start)}–${timeOfDay(segment.end)}`, index,
+          text: segment.kind === 'focus' ? item.text : segment.kind === 'break' ? '休息' : '机动时间',
+          checkable: first && segment.kind === 'focus', nested: fixed.some(row => row.start <= segment.start && row.end >= segment.end) });
+        if (segment.kind === 'focus') first = false;
+      }
+    } else {
+      const range = timeRange(item.time);
+      rows.push({ ...item, index, start: range?.[0] ?? 1441, end: range?.[1] ?? 1441, checkable: true,
+        nested: !!range && fixed.some(row => row.start <= range[0] && row.end >= range[1]) });
+    }
+  }
+  return [...fixed, ...rows].sort((a, b) => a.start - b.start || Number(!!b.fixed) - Number(!!a.fixed));
 }

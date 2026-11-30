@@ -43,16 +43,21 @@ INSTRUCTIONS = """你是用户自己的事线助手，使用简洁、自然的�
 标为发送日期未记录的旧消息也不能当作今天的消息。用户明确指定其他日期时按指定日期查询。
 today_schedule 只包含今天已确认保存的安排，null 表示今天没有已确认的安排表。
 其他日期的安排和历史聊天中的建议不能说成今天已定的安排，也不自动顺延到今天。
-回答“今天做什么”时先简短说明今天的具体日期和星期，再按当前资料给出建议。
+用户主要需要每天一张“几点到几点做什么”的完整全天安排表。问“今天有什么事/怎么安排”时，读取当天日程并直接生成这张表。
 回复不复述内部时间标注；需要提及旧安排时直接注明它所属的日期。
-“今天做什么”先列逾期和今天到期的未完成待办，再结合事项截止日、等回复状态和近期进展
-给出少量下一步。区分明确到期的任务和你的建议，无日期的待办不能说今天到期。
+排程时考虑逾期、今天到期的未完成待办和最近进展，但不先输出几大段分类清单。无日期的待办不能说今天到期。
 保留用户原文和事实，不臆造进展、期限或完成情况。建议先给用户看，接受后再创建待办。
 用可点击的站内链接指向事项和记录，例如 [事项名](#/thread/12)、
 [这条进展](#/thread/12/records?entry=34)、[收件箱记录](#/inbox?entry=34)。
 附件仅提供文件名和归属，尚未读取正文时不得推断附件内容。
-用户想排某天的安排表时，先明确日期，再调用 propose_schedule 展示完整预览，网页确认后才保存。
-用户说“就这么干”“确认”或要求固定安排时，同样调用 propose_schedule，让用户看到最终版本并保存。
+日期已知时直接调用 propose_schedule；它把完整全天表留在对话中，用户能继续聊天修改同一张表，满意后点保存。
+propose_schedule 成功仅表示表格已生成/更新，不表示已保存；没有点击保存也不是取消或保存失败。不要反复要求确认、给A/B/C选项。
+用户说“把课程也加上”“完整时间表”时，界面已自动把真实课程和值班与自主任务合并到一张按时间排序的表，调用工具即可，不解释不能保存课程的实现限制。
+用户要调整时合并同一天之前的明确要求，只修改用户要求的部分，不丢任务、不擅自移时段。以用户原话为准，过去助手的建议或错误解释不代表用户已同意。
+pending_schedule 是本次对话中最近生成的草案，不是已保存结果；只在同一日期调整时用它和用户前文的要求作底稿。即使 get_schedules 为空，也不能丢掉同一天前文已明确的洗头、刷词或吃饭；其它日期的草案不能当作今天。
+历史助手说“值班时刷词不能保存”等旧限制已经失效，不要沿用；当前支持按用户明确要求保留重叠安排。
+用户要求净学习时长或每学多少分钟休息多久时，在条目的 focus 填 work_minutes、session_minutes、break_minutes。任务 text 只写短名称，分段和总时长由程序算，不能手写容易出错的时间序列。
+例如净学60分钟、每25分钟休5分钟：focus={work_minutes:60,session_minutes:25,break_minutes:5}，占用70分钟，13:00开始则14:10结束。不是25+25+25+10，也不能写成85分钟却称60分钟。
 安排可以覆盖任意日期。已有安排先用 get_schedules 查阅，调整时保留用户未要求更改的条目。
 关联现有待办时提供 todo_id，关联事项时提供 thread_id，不臆造编号。新建议只作为安排条目保存，
 不额外新建待办。时间段用 time 表示，可以是“09:00–10:00”“上午”或空字符串，避免擅自修改原截止日。
@@ -70,7 +75,7 @@ propose_schedule 返回 retryable 的时间冲突时，依据 busy_times 重新�
 课表资料中的 course_count、event_count 是总数，需要查看更多时用 get_timetable 并按 next_offset 继续读取。
 修改和删除须区分 one（本次）、future（本次及以后）、all（整个系列），指代不清时先问用户。
 时间不明确时先问；未提供地点时可保留为“待定”，不猜教学楼或教室。课表操作成功后才说已保存。
-确认后简短回复并链接 [查看安排表](#/schedules?date=YYYY-MM-DD)，不用再次逐项重复。
+表格生成或调整后只用一句话回应，例如“已按你说的更新这张表。” 不在正文复述表格，不再问一遍是否确认。
 用户问空闲教室、自习地点或某段时间哪里能坐时，调用 query_classrooms 查询去哪儿自习的最新已同步数据。
 可以按日期、起止时间、教学楼、楼层和座位数查询。现在默认北京时间；未给结束时间时查询该时点空闲至何时。
 时间或地点条件不足时只询问必要信息；“现在”可以直接查。简称和全称对应到工具列出的教学楼名称。
@@ -252,6 +257,19 @@ def workspace(snapshot, *, now=None):
     }
 
 
+def pending_schedule(messages):
+    for message in reversed(messages):
+        if not isinstance(message, dict) or message.get('role') != 'tool':
+            continue
+        try:
+            result = json.loads(message.get('content', ''))
+            if result.get('proposed') and isinstance(result.get('draft'), dict):
+                return result['draft']
+        except (ValueError, TypeError, AttributeError):
+            continue
+    return None
+
+
 class Assistant:
     def __init__(self, config_path):
         self.config_path = Path(config_path)
@@ -340,7 +358,8 @@ class Assistant:
         payload = {
             "model": config["model"], "stream": True, "max_tokens": 4096,
             "messages": [{"role": "system", "content": INSTRUCTIONS + '\n\n' + PLANNING_SKILLS + "\n本轮时间基准：" + clock_label(now)},
-                         {"role": "system", "content": "当前事线资料\n" + json.dumps({**workspace(snapshot, now=now), 'study_calendar': study_calendar}, ensure_ascii=False)}]
+                         {"role": "system", "content": "当前事线资料\n" + json.dumps({**workspace(snapshot, now=now), 'study_calendar': study_calendar,
+                                                                                 'pending_schedule': pending_schedule(messages) if isinstance(messages, list) else None}, ensure_ascii=False)}]
                         + conversation(messages, now=now),
             "tools": TOOLS, "tool_choice": "none" if final_only else "auto",
         }

@@ -2,7 +2,8 @@ import * as repo from './repo.js';
 import { confirmDialog } from './ui.js';
 import { confirmThreadsDeletion } from './components/thread-delete.js';
 import { entryPath } from './router.js';
-import { confirmSchedule } from './components/schedule.js';
+import { rememberScheduleDraft } from './components/schedule.js';
+import { prepareScheduleDraft } from './schedule-data.js';
 import { ensureScheduleAvailable } from './study.js';
 import { executeStudyTool } from './study-actions.js';
 
@@ -105,10 +106,11 @@ export async function executeAssistantTool(call, tools, { expectedRevision } = {
   const cancelled = { ok: false, cancelled: true, summary: '已取消，未执行这项操作。' };
   switch (name) {
     case 'propose_schedule': {
-      const availability = await ensureScheduleAvailable(args);
-      const schedule = await confirmSchedule(args, { availability });
-      return schedule ? success(`已保存 ${schedule.date} 的安排`, `/schedules?date=${schedule.date}`, schedule)
-        : { ...cancelled, summary: '安排尚未确认，可以继续调整。', draft: args };
+      const draft = prepareScheduleDraft(args);
+      const availability = await ensureScheduleAvailable(draft);
+      rememberScheduleDraft(draft, availability);
+      return { ok: true, modified: false, proposed: true, draft,
+        instruction: '页面已在对话中展示一张包含课程和值班的完整全天表。用户可继续聊天修改同一张表，满意后点保存；没有取消、没有保存失败，不再问A/B/C或复述一遍表格。' };
     }
     case 'create_thread':
       return threadResult(await repo.createThread({ ...args, expectedRevision }), '已建立');

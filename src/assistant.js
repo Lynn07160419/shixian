@@ -53,6 +53,14 @@ export function watchChat(listener) {
 
 export function setChatDraft(value) { chat.draft = value; save(); }
 
+export function markScheduleSaved(callId, schedule) {
+  const message = chat.messages.find(row => row.role === 'tool' && row.tool_call_id === callId);
+  if (!message) return;
+  const result = JSON.parse(message.content);
+  message.content = JSON.stringify({ ...result, saved: { id: schedule.id, date: schedule.date, updated_at: schedule.updated_at } });
+  save(); notify();
+}
+
 async function successful(response) {
   if (response.status === 401) { openSignIn(); throw new SignInRequired(); }
   if (!response.ok) {
@@ -182,11 +190,11 @@ export async function continueChat() {
               outcome = await executeAssistantTool(tool, chat.config.tools, { expectedRevision: revision });
               if (outcome.modified) revision = repo.revision();
             }
-          } catch (error) { outcome = error.code === 'schedule_conflict' ? error.outcome : { ok: false, error: error.message || '这次操作没有完成。' }; }
+          } catch (error) { outcome = error.outcome || { ok: false, error: error.message || '这次操作没有完成。' }; }
         }
         if (outcome.retryable && ++scheduleRetries <= 2) repairingSchedule = true;
         else {
-          if (outcome.retryable) outcome = { ...outcome, retryable: false, error: '自动调整后仍有时间冲突。请补充可用时段，再继续安排；这份草案没有保存。' };
+          if (outcome.retryable) outcome = { ...outcome, retryable: false, error: '这份安排仍有需要调整的时段或时长，可以继续告诉我怎么改。' };
           finalOnly ||= !outcome.ok;
         }
         chat.messages.push({ role: 'tool', tool_call_id: tool.id, content: JSON.stringify(outcome) });

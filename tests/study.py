@@ -220,6 +220,22 @@ class StudyTests(unittest.TestCase):
             self.assertTrue(result['conflicts'])
             self.assertIsNone(result['overlap_approval'])
 
+    def test_focus_recipe_is_preserved_and_bound_to_overlap_review(self):
+        cookie=self.login();self.course(cookie)
+        draft={'date':'2030-02-04','title':'学习安排','overlap_reason':'值班期间学习',
+               'items':[{'time':'09:30–10:40','text':'刷词','done':False,
+                         'focus':{'work_minutes':60,'session_minutes':25,'break_minutes':5}}]}
+        approval=self.request('POST','study/check-schedule',cookie,draft)[1]['overlap_approval']
+        record={**draft,'id':1,'created_at':'2030-01-01T00:00:00Z','overlap_approval':approval}
+        body={'revision':0,'requestId':'fixture-focus-plan-save','changes':{'schedules':{'put':[record],'remove':[]}},'sequences':{'schedules':1}}
+        self.assertEqual(self.request('PATCH','snapshot',cookie,body)[0],200)
+        self.assertEqual(self.snapshot()['schedules'][0]['items'][0]['focus']['work_minutes'],60)
+        record['items'][0]['focus'].update(session_minutes=30,break_minutes=10)
+        body.update(revision=1,requestId='fixture-focus-recipe-changed')
+        self.assertEqual(self.request('PATCH','snapshot',cookie,body)[0],422)
+        record['items'][0]['focus']['work_minutes']=90
+        self.assertEqual(self.request('POST','study/check-schedule',cookie,record)[0],400)
+
     def test_bad_gateway_key_and_unsupported_routes_cannot_access_account_data(self):
         connection=HTTPConnection('127.0.0.1',self.transport.server_port)
         self.addCleanup(connection.close)

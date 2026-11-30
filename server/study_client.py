@@ -11,6 +11,11 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
+try:
+    from .schedule_math import validate_focus
+except ImportError:
+    from schedule_math import validate_focus
+
 
 class StudyError(Exception):
     def __init__(self, status, message):
@@ -98,6 +103,11 @@ class StudyClient:
         return self.request('classrooms', cookie, query=query)['body']
 
     def check_schedule(self, cookie, schedule):
+        try:
+            for item in schedule['items']:
+                validate_focus(item)
+        except ValueError:
+            raise StudyError(400, '学习和休息的分钟数不匹配，请重新整理时间段。') from None
         calendar = self.calendar(cookie, schedule['date'], schedule['date'])
         conflicts = timetable_conflicts(schedule, calendar['events'])
         approval = self.overlap_approval(schedule, conflicts)
@@ -115,14 +125,14 @@ class StudyClient:
             [{key: event.get(key) for key in fields} for event in row['events']],
             key=lambda event: json.dumps(event, sort_keys=True))} for row in conflicts]
         value = {'date': schedule['date'], 'reason': reason.strip(), 'conflicts': reviewed,
-                 'items': [[item['time'].strip(), item.get('text', '').strip()] for item in schedule['items']]}
+                 'items': [[item['time'].strip(), item.get('text', '').strip()] + ([item['focus']] if 'focus' in item else []) for item in schedule['items']]}
         raw = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()
         return hmac.new(self.config['key'].encode(), b'schedule-overlap-v1:' + raw, hashlib.sha256).hexdigest()
 
     def validate_changes(self, cookie, previous, current):
         old = {row['date']: row for row in previous.get('schedules', [])}
         def timing(row):
-            return [(item['time'], item['text']) for item in row['items']]
+            return [(item['time'], item['text'], item.get('focus')) for item in row['items']]
         for row in current.get('schedules', []):
             if row['date'] in old and timing(row) == timing(old[row['date']]):
                 continue

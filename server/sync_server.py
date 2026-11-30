@@ -22,9 +22,11 @@ from urllib.parse import parse_qs, urlsplit
 if __package__:
     from .assistant_service import Assistant, AssistantError
     from .study_client import StudyClient, StudyError, study_cookie
+    from .schedule_math import validate_focus
 else:
     from assistant_service import Assistant, AssistantError
     from study_client import StudyClient, StudyError, study_cookie
+    from schedule_math import validate_focus
 
 
 API = "/api/shixian/"
@@ -119,7 +121,7 @@ def validate(snapshot):
             raise ValueError('schedule overlap reason')
         if 'overlap_approval' in schedule and (not isinstance(schedule['overlap_approval'], str) or not re.fullmatch(r'[a-f0-9]{64}', schedule['overlap_approval'])):
             raise ValueError('schedule overlap approval')
-        if not isinstance(items, list) or not 1 <= len(items) <= 100:
+        if not isinstance(items, list) or len(items) > 100:
             raise ValueError("schedule items")
         for item in items:
             if (not isinstance(item, dict) or not isinstance(item.get("text"), str) or not item["text"].strip()
@@ -128,6 +130,7 @@ def validate(snapshot):
                 raise ValueError("schedule item")
             if any(item.get(key) is not None and not valid_id(item[key]) for key in ("thread_id", "todo_id")):
                 raise ValueError("schedule reference")
+            validate_focus(item)
     sequences = snapshot.get("sequences")
     if not isinstance(sequences, dict) or any(table not in ID_TABLES or not valid_id(value) for table, value in sequences.items()):
         raise ValueError("sequences")
