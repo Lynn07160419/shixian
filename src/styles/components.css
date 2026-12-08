@@ -1089,3 +1089,114 @@ button.todo__text:focus-visible {
   .todo { grid-template-columns: 20px minmax(0, 1fr); }
   .todo__due { grid-column: 2; font-size: 12px; }
 }
+
+/* ── 完成待办的那一下 ─────────────────────────────────────────
+   保存成功后先让方块填满、对勾画出来、文字划掉，约 0.4 秒后再收进「已完成」。
+   这样手上的动作有了回应，也看得清是哪一条被勾掉了。 */
+.todo__box[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: #F7F7F2; }
+.is-completing .todo__box { animation: todo-pop .32s cubic-bezier(.3, 1.4, .5, 1); }
+.is-completing .todo__box svg path { stroke-dasharray: 24; stroke-dashoffset: 24; animation: todo-tick .26s .06s ease-out forwards; }
+.is-completing :is(.todo__text, .work-todo__text) {
+  color: var(--ink-3);
+  background: linear-gradient(currentColor, currentColor) no-repeat 0 55% / 0 1px;
+  animation: todo-strike .3s .08s ease-out forwards;
+  transition: color .2s ease;
+}
+.todo__box[aria-busy="true"] { border-color: var(--accent); }
+@keyframes todo-pop { 0% { transform: scale(.8); } 60% { transform: scale(1.12); } 100% { transform: scale(1); } }
+@keyframes todo-tick { to { stroke-dashoffset: 0; } }
+@keyframes todo-strike { to { background-size: 100% 1px; } }
+
+/* ── 键盘按键 ── */
+kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.7em;
+  height: 1.7em;
+  padding: 0 .4em;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font: 600 11px/1 var(--font);
+  white-space: nowrap;
+}
+
+/* ── 搜索与跳转 ───────────────────────────────────────────────
+   电脑上固定在屏幕上方：结果条数变化时，输入框不跟着上下跳，眼睛不用重新找。
+   手机上仍从底部弹出，拇指够得着。 */
+.sheet--jump .sheet__body { padding-bottom: 8px; }
+.jump__input { font-size: 17px; min-height: 48px; }
+.jump__list { margin-top: 8px; }
+.jump__group { padding: 12px 10px 4px; color: var(--ink-3); font-size: 12px; }
+.jump__option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.jump__option.is-active { background: var(--accent-soft); }
+.jump__option.is-active .jump__title { color: var(--accent-ink); }
+.jump__dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--accent); }
+.jump__dot[data-status="waiting"] { background: var(--wait); }
+.jump__dot[data-status="done"] { background: transparent; border: 1.5px solid var(--line-strong); }
+.jump__icon { width: 7px; flex: none; display: flex; justify-content: center; color: var(--ink-3); }
+.jump__icon svg { width: 14px; height: 14px; flex: none; }
+.jump__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
+.jump__parent { color: var(--ink-3); }
+.jump__sep { color: var(--line-strong); }
+.jump__title { font-weight: 600; color: var(--ink); }
+.jump__hit { background: none; color: inherit; text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: .2em; }
+.jump__meta { flex: none; color: var(--ink-3); font-size: 12px; }
+.jump__meta[data-tone="danger"] { color: var(--danger); }
+.jump__meta[data-tone="warn"] { color: var(--wait); }
+.jump__empty { padding: 4px 10px 8px; color: var(--ink-3); font-size: 13px; }
+.jump__empty:empty { display: none; }
+.jump__keys { display: flex; gap: 18px; color: var(--ink-3); font-size: 12px; }
+.jump__keys span { display: inline-flex; align-items: center; gap: 4px; }
+@media (min-width: 768px) {
+  .sheet.sheet--jump {
+    top: 12vh;
+    bottom: auto;
+    transform: translateX(-50%);
+    max-width: 600px;
+    max-height: min(560px, 76vh);
+    animation: jump-in .16s ease-out;
+  }
+  @keyframes jump-in { from { opacity: 0; transform: translate(-50%, -6px); } to { opacity: 1; transform: translate(-50%, 0); } }
+}
+@media (pointer: coarse) {
+  .jump__keys { display: none; }
+  .sheet--jump .sheet__foot { display: none; }
+}
+
+/* ── 快捷键说明 ── */
+.keys { display: grid; gap: 2px; padding-bottom: 12px; }
+.keys-row { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); gap: 12px; align-items: center; min-height: 40px; }
+.keys-row + .keys-row { border-top: 1px solid var(--line); }
+.keys-row__keys { display: flex; align-items: center; gap: 6px; }
+.keys-row__or { color: var(--ink-3); font-size: 12px; }
+.keys-row__text { font-size: 14px; color: var(--ink); }
+
+/* 待办行「悬挂」在版心里：文字和勾选框对齐页面左右边线，
+   高亮、点按的范围向两侧多出 11px，分隔线仍只画在版心以内。 */
+.todos .todo { position: relative; margin-inline: -11px; }
+.todos .todo + .todo { border-block-start-color: transparent; }
+.todos .todo + .todo::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 11px;
+  right: 11px;
+  height: 1px;
+  background: var(--line);
+}
+
+/* 弹层没有输入框时，焦点落在弹层本身，只是为了让键盘和读屏从这里开始；
+   整个弹层画一圈焦点框没有意义，反而像出了错。 */
+.sheet:focus-visible { outline: none; }

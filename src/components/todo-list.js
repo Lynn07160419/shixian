@@ -11,15 +11,28 @@ export function todoCheckbox(todo, onChange) {
     onClick: async (event) => {
       const control = event.currentTarget;
       control.disabled = true;
+      control.setAttribute('aria-busy', 'true');
       const pending = todo.done ? [] : repo.todosOfThread(todo.thread_id).filter((item) => !item.done);
       const index = pending.findIndex((item) => item.id === todo.id);
       const next = index >= 0 ? pending[index + 1] || pending[index - 1] : null;
       try {
         await repo.updateTodo(todo.id, { done: !todo.done });
+        control.removeAttribute('aria-busy');
+        // 保存成功才显示完成：先让人看清勾掉的是哪一条，再收进「已完成」。
+        if (!todo.done) await playCompletion(control);
         onChange?.({ todoId: todo.id, todoTitle: todo.title, nextTodoId: next?.id, operation: todo.done ? 'reopen' : 'complete' });
-      } catch (error) { toast(error.message); control.disabled = false; }
+      } catch (error) { control.removeAttribute('aria-busy'); toast(error.message); control.disabled = false; }
     },
   });
+}
+
+const reduceMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+function playCompletion(control) {
+  const row = control.closest('.todo, .work-todo');
+  control.setAttribute('aria-checked', 'true');
+  row?.classList.add('is-completing');
+  // 减少动态效果时不播动画，但仍停留片刻，让完成状态被看见。
+  return new Promise((resolve) => setTimeout(resolve, reduceMotion() ? 240 : 420));
 }
 
 export function renderTodos(threadId, { editing = false, onChange } = {}) {

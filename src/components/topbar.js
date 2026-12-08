@@ -4,6 +4,7 @@ import { el, icon } from '../dom.js';
 import { followLink, back as goBack } from '../router.js';
 import * as repo from '../repo.js';
 import { sharedMode } from '../sync.js';
+import { modKey } from './quick-jump.js';
 
 export function topbar({ title = '事线', back = false, backFallback = null, actions = [], subtitle = null } = {}) {
   const bar = el('header', { class: 'topbar' });
@@ -39,7 +40,7 @@ export function homeNav() {
   const inbox = link('收件箱', '/inbox', badge);
   const node = el('nav', { class: 'home-nav', 'aria-label': '首页导航' }, [
     sharedMode ? link('对话', '/assistant') : null,
-    link('搜索', '/search'), inbox,
+    link('搜索', '/search', el('kbd', { class: 'home-nav__kbd', 'aria-hidden': 'true', title: '在任何页面按这个键，直接跳到事项或页面', text: `${modKey}K` })), inbox,
     link(sharedMode ? '设置' : '设置与备份', '/settings'),
   ]);
 

@@ -12,6 +12,9 @@
   white-space: nowrap;
 }
 .home-nav__link:hover { text-decoration: underline; text-underline-offset: .24em; }
+.home-nav__kbd { margin-inline-start: 6px; font-size: 10px; height: 1.8em; color: var(--ink-3); text-decoration: none; }
+/* 只在有键盘的大屏上提示快捷键；手机上没有这个键，提示只是噪音 */
+@media (max-width: 1023px), (pointer: coarse) { .home-nav__kbd { display: none; } }
 .home-nav__count { color: var(--danger); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
 @media (max-width: 400px) {
   .home-page .topbar__sub { display: none; }
@@ -20,10 +23,12 @@
   .home-nav__link { padding-inline: 5px; }
   .home-nav__link:last-child { padding-inline-end: 0; }
 }
-.overview-hero { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px 16px; padding: 20px 0 18px; }
+.overview-hero { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 10px 16px; padding: 20px 0 18px; }
 .overview-hero > .grow { min-width: 9.5em; }
 .overview-hero__sub { margin-top: 2px; color: var(--ink-2); font-size: 14px; font-variant-numeric: tabular-nums; }
-.overview-hero__actions { display: flex; align-items: center; gap: 18px; flex: none; margin-inline-start: auto; padding-bottom: 2px; }
+.overview-hero__actions { display: flex; align-items: center; gap: 22px; flex: none; margin-inline-start: auto; margin-top: -3px; }
+/* 两个同级动作：同样的字号、字重和颜色；去掉按钮内边距，让文字的右边和下面输入框的右边对齐 */
+.overview-hero__actions :is(.home-schedule-link, .btn) { min-height: 44px; padding-inline: 0; font-size: 15px; font-weight: 600; color: var(--accent-ink); }
 .home-todos { margin: 20px 0 26px; }
 .home-todos__heading { margin-bottom: 4px; color: var(--ink-2); font-size: 14px; }
 .home-todos .todo__text { font-size: 15px; }
@@ -195,7 +200,8 @@
   gap: 8px 20px;
 }
 .detail-editor__fields input { min-width: 0; }
-.detail-editor__label { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 28px; }
+/* 「清除日期」紧跟在「截止日」后面，而不是被推到右边、贴着下一个字段的「相关人」 */
+.detail-editor__label { display: flex; align-items: center; gap: 12px; min-height: 28px; }
 .detail-editor__clear { flex: none; min-height: 28px; height: auto; padding: 0; color: var(--ink-3); font-size: 13px; font-weight: 600; }
 .detail-editor__clear:hover { color: var(--ink); }
 .detail-editor__save { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 14px; }

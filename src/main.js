@@ -3,6 +3,7 @@
 import * as repo from './repo.js';
 import * as router from './router.js';
 import { syncTopbar } from './components/topbar.js';
+import { installShortcuts } from './components/quick-jump.js';
 import { toast } from './ui.js';
 import { hasPendingFiles } from './drafts.js';
 import { sharedMode, SignInRequired, openSignIn, watchSharedRevisions } from './sync.js';
@@ -21,6 +22,7 @@ async function boot() {
   }
 
   router.start(app);
+  installShortcuts();
 
   const syncViewport = () => {
     const viewport = window.visualViewport;
