@@ -127,11 +127,15 @@ export async function render({ params, query = new URLSearchParams() }) {
       if (!editing) editButton.focus({ preventScroll: true });
       return;
     }
-    if (located) focusItem(kept, {
-      control: editing && key === 'data-todo-id' ? 'button.todo__text, button.work-todo__text'
-        : editing && key === 'data-entry-id' ? '.record-edit' : '[role="checkbox"], button, a[href]',
-    });
-    else window.scrollBy(0, kept.getBoundingClientRect().top - offset);
+    if (located) {
+      focusItem(kept, {
+        control: editing && key === 'data-todo-id' ? 'button.todo__text, button.work-todo__text'
+          : editing && key === 'data-entry-id' ? '.record-edit' : '[role="checkbox"], button, a[href]',
+        scroll: false,
+      });
+      const targetTop = Math.max(top + 8, Math.min(offset, window.innerHeight - 80));
+      window.scrollBy(0, kept.getBoundingClientRect().top - targetTop);
+    } else window.scrollBy(0, kept.getBoundingClientRect().top - offset);
   }
 
   function paint({ todoId: changedTodo, todoTitle, nextTodoId, operation, focusThreadId, focusStatusId, focusEditAction, removedBranchId } = {}) {
@@ -169,9 +173,8 @@ export async function render({ params, query = new URLSearchParams() }) {
     else if (t.children.length) {
       const coordination = repo.todosOfThread(id).length ? todoBlock(t, '统筹待办') : null;
       const branches = branchBlock(t, operation === 'reopen' ? changedTodo : locatedTodo);
-      if (coordination && editing) content.appendChild(coordination);
       content.appendChild(branches);
-      if (coordination && !editing) content.appendChild(coordination);
+      if (coordination) content.appendChild(coordination);
     } else if (t.open_todos + t.done_todos) {
       content.appendChild(el('div', { class: 'leaf-overview' }, [todoBlock(t), latestBlock(t)]));
     } else content.appendChild(latestBlock(t));
@@ -243,6 +246,7 @@ export async function render({ params, query = new URLSearchParams() }) {
     head.appendChild(el('h1', { class: 'record-title', text: draftName?.trim() || t.title }));
     head.appendChild(el('div', { class: 'thread-head__meta' }, [
       t.children.length ? statusMark(t) : editing ? null : pickWorkStatus(t, afterQuickStatus),
+      t.children.length ? el('span', { class: 'thread-head__time', text: '状态由子事线汇总' }) : null,
       !editing ? waitingDuration(t) : null,
       parent ? el('span', { class: 'thread-head__time thread-head__scope', text: `主事项 · ${parent.title}` }) : null,
       t.open_todos + t.done_todos > 0 ? taskMeter(t) : null,
@@ -250,7 +254,7 @@ export async function render({ params, query = new URLSearchParams() }) {
     if (editing) return head;
     const facts = [];
     if (t.due_date) facts.push(el('span', { class: 'fact', dataset: { tone: dueTone(t.due_date) }, text: dueLabel(t.due_date) }));
-    if (t.counterpart) facts.push(el('span', { class: 'fact', text: t.counterpart }));
+    if (t.counterpart) facts.push(el('span', { class: 'fact' }, [el('span', { class: 'fact__label', text: '相关人' }), t.counterpart]));
     if (facts.length) head.appendChild(el('div', { class: 'thread-head__facts' }, facts));
 
     return head;
@@ -272,6 +276,7 @@ export async function render({ params, query = new URLSearchParams() }) {
     return el('section', { class: 'branch-overview' }, [
       el('div', { class: 'branch-overview__head' }, [
         el('h2', { class: 'section__title', text: '子事线' }),
+        el('span', { class: 'section__count', text: `${t.children.length} 路` }),
       ]),
       renderWorkMap(t, { editing, revealTodoId, onChange: paint }),
     ]);
@@ -366,7 +371,6 @@ export async function render({ params, query = new URLSearchParams() }) {
     const inputs = { title: name, due_date: due, counterpart: person };
     const error = el('p', { class: 'form-error', role: 'alert' });
     const pending = el('p', { class: 'small muted detail-editor__status', role: 'status' });
-    const save = el('button', { class: 'btn btn--primary', text: '保存基本信息', type: 'button', onClick: submit });
     const clear = el('button', {
       class: 'btn btn--sm detail-editor__clear', text: '清除日期', type: 'button',
       onClick: () => { due.value = ''; onInput(); due.focus(); },
@@ -383,12 +387,12 @@ export async function render({ params, query = new URLSearchParams() }) {
         field('截止日', due, 'detail-editor__date', clear),
         field('相关人', person, 'detail-editor__person'),
       ]),
-      el('div', { class: 'detail-editor__save' }, [pending, error, save]),
+      el('div', { class: 'detail-editor__save' }, [pending, error]),
     ]);
     for (const control of Object.values(inputs)) {
       control.addEventListener('input', onInput);
       if (control !== due) control.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' && !isComposing(event)) { event.preventDefault(); submit(); }
+        if (event.key === 'Enter' && !isComposing(event)) { event.preventDefault(); toggleEditing(); }
       });
     }
     function changes(trim = false) {
@@ -414,15 +418,15 @@ export async function render({ params, query = new URLSearchParams() }) {
       const dirty = !!Object.keys(changes(true)).length;
       form.dataset.dirty = String(dirty);
       pending.hidden = !dirty || savingInfo;
-      pending.textContent = dirty ? '尚未保存' : '';
+      pending.textContent = dirty ? '基本信息尚未保存，完成编辑时保存' : '';
       const heading = head.querySelector('h1');
       if (heading) heading.textContent = name.value.trim() || original.title;
       onScroll();
       editButton.disabled = savingInfo;
+      editButton.textContent = savingInfo ? '保存中…' : '完成编辑';
+      editButton.setAttribute('aria-busy', String(savingInfo));
       clear.hidden = !due.value;
       for (const control of [...Object.values(inputs), clear]) control.disabled = savingInfo;
-      save.textContent = savingInfo ? '保存中…' : '保存基本信息';
-      save.disabled = savingInfo || !name.value.trim() || !dirty;
     }
     async function submit() {
       if (savingInfo) return false;
@@ -431,7 +435,7 @@ export async function render({ params, query = new URLSearchParams() }) {
         name.focus();
         return false;
       }
-      if (save.disabled) return true;
+      if (!Object.keys(changes(true)).length) return true;
       const submitted = remember();
       const patch = changes(true);
       if ('due_date' in patch && !patch.due_date) patch.due_date = null;

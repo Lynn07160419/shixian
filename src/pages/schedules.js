@@ -1,5 +1,5 @@
 import { el } from '../dom.js';
-import { go, replaceRouteQuery } from '../router.js';
+import { go, replaceRouteQuery, followLink } from '../router.js';
 import { topbar, bindStickyTopbar } from '../components/topbar.js';
 import { choiceMenu } from '../components/choice-menu.js';
 import { scheduleTable } from '../components/schedule.js';
@@ -7,12 +7,14 @@ import { confirmDialog, toast } from '../ui.js';
 import { setChatDraft } from '../assistant.js';
 import * as repo from '../repo.js';
 import { readTimetable } from '../study.js';
+import { sharedMode } from '../sync.js';
 
 export async function render({ query = new URLSearchParams() } = {}) {
   const page = el('div', { class: 'overview-page schedule-page' });
   const body = el('div');
   const busy = el('section', { class: 'schedule-busy', hidden: true });
   const requested = query.get('date');
+  let calendarTicket = 0;
   let date = /^\d{4}-\d{2}-\d{2}$/.test(requested || '') ? requested : repo.todayYmd();
   const picker = choiceMenu({ label: '选择安排日期', choices: [], onSelect: (value) => {
     date = value;
@@ -20,13 +22,18 @@ export async function render({ query = new URLSearchParams() } = {}) {
     paint();
   } });
   const dates = el('div', { class: 'schedule-dates' }, [el('span', { class: 'muted small', text: '日期' }), picker.node]);
-  page.append(topbar({ back: true, title: '安排表' }), dates, busy, body);
+  const timetable = sharedMode ? el('a', {
+    class: 'btn btn--sm', text: '课表', dataset: { navKey: 'schedule:timetable' },
+    onClick: (event) => followLink(event, `/timetable?date=${date}`),
+  }) : null;
+  page.append(topbar({ back: true, title: '安排表', actions: [timetable].filter(Boolean) }), dates, busy, body);
 
   function arrange() {
     setChatDraft(`${repo.scheduleOn(date) ? '帮我调整' : '帮我拟定'} ${date} 的完整全天安排表，把课程、值班和我的任务合在一张表里，按几点到几点做什么列清楚。`);
     go('/assistant');
   }
   function paint(focusIndex = null) {
+    if (timetable) timetable.href = `#/timetable?date=${date}`;
     refreshTimetable(date);
     const schedules = repo.listSchedules();
     const choices = [...new Set([repo.todayYmd(), date, ...schedules.map((row) => row.date)])].sort().reverse();
@@ -34,7 +41,7 @@ export async function render({ query = new URLSearchParams() } = {}) {
     body.replaceChildren();
     const schedule = repo.scheduleOn(date);
     if (!schedule) {
-      body.append(el('p', { class: 'overview-empty', text: '这天还没有确认的安排。' }),
+      body.append(el('p', { class: 'overview-empty', text: '这天还没有确认的任务安排。' }),
         el('button', { class: 'btn btn--primary', text: '和 AI 安排这一天', onClick: arrange }));
       return;
     }
@@ -47,17 +54,19 @@ export async function render({ query = new URLSearchParams() } = {}) {
     if (focusIndex !== null) body.querySelector(`[data-schedule-item="${focusIndex}"]`)?.focus({ preventScroll: true });
   }
   async function refreshTimetable(selected) {
+    const ticket = ++calendarTicket;
     busy.hidden = true;
     try {
       const result = await readTimetable({ start: selected, end: selected });
-      if (date !== selected) return;
+      if (date !== selected || ticket !== calendarTicket) return;
       busy.hidden = true;
       const schedule = repo.scheduleOn(selected);
       if (schedule) body.querySelector('.schedule-table')?.replaceWith(scheduleTable(schedule, {
         events: result.events, interactive: true, onChange: (index, done) => toggle(schedule, index, done),
       }));
+      else if (result.events.length) body.prepend(scheduleTable({ date: selected, items: [] }, { events: result.events }));
     } catch (error) {
-      if (date !== selected) return;
+      if (date !== selected || ticket !== calendarTicket) return;
       busy.hidden = false;
       busy.replaceChildren(el('p', { class: 'form-error', text: error.message }),
         el('button', { class: 'btn btn--sm', text: '重新读取课表', onClick: () => refreshTimetable(date) }));

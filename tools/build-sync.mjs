@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, writeFile, chmod, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -14,3 +14,15 @@ for (const name of ['db.js', 'backup.js', 'schedule-data.js', 'styles/base.css',
 }
 const local = await readFile(join(source, 'index.html'), 'utf8');
 await writeFile(join(output, 'index.html'), local.replace('<head>', '<head>\n<meta name="shixian-storage" content="server">'));
+
+// Source files may be private on a developer's machine. The static output
+// must be readable by the web server, independently of those source modes.
+async function setStaticPermissions(directory) {
+  await chmod(directory, 0o755);
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) await setStaticPermissions(path);
+    else if (entry.isFile()) await chmod(path, 0o644);
+  }
+}
+await setStaticPermissions(output);

@@ -39,9 +39,8 @@ export function homeNav() {
   const inbox = link('收件箱', '/inbox', badge);
   const node = el('nav', { class: 'home-nav', 'aria-label': '首页导航' }, [
     sharedMode ? link('对话', '/assistant') : null,
-    sharedMode ? link('课表', '/timetable') : null,
     link('搜索', '/search'), inbox,
-    sharedMode ? link('设置', '/settings') : null,
+    link(sharedMode ? '设置' : '设置与备份', '/settings'),
   ]);
 
   function updateInboxCount() {

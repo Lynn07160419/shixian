@@ -669,7 +669,7 @@ export function attentionItems(limit = 8) {
   for (const t of all) {
     if (t.status === 'done') continue;
     if (t.due_date && t.due_date < today) {
-      put({ kind: 'thread', reason: '已逾期', tone: 'danger', thread: t, weight: 0, sort: t.due_date });
+      put({ kind: 'thread', reason: '事项已逾期', tone: 'danger', thread: t, weight: 0, sort: t.due_date });
     } else if (t.due_date === today) {
       put({ kind: 'thread', reason: '今天到期', tone: 'warn', thread: t, weight: 1, sort: t.due_date });
     }

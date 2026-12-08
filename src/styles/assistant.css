@@ -18,7 +18,7 @@
 .assistant-activity { padding-block: 8px; }
 .assistant-error { padding-block: 12px; font-size: 14px; }
 .assistant-error .btn { padding-inline-start: 0; }
-.assistant-dock { border-top: 0; max-width: 720px; padding-top: 12px; }
+.assistant-dock { border-top: 0; max-width: var(--content-width); padding-top: 12px; }
 .assistant-composer { padding: 10px 12px 4px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--surface); }
 .assistant-composer:focus-within { border-color: var(--accent); }
 .assistant-input { display: block; width: 100%; min-height: 58px; max-height: 150px; border: 0; padding: 0; background: transparent; resize: none; outline: none; font-size: 15px; line-height: 1.7; overflow-y: auto; }

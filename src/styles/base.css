@@ -30,8 +30,13 @@
   --r-sm: 5px;
   --r: 7px;
   --r-lg: 10px;
+  --content-width: 720px;
 
   --shadow: 0 8px 28px rgba(27, 29, 25, .10);
+
+  /* 事线的「线」：贯穿分支与记录的竖线，以及线上的节点 */
+  --thread: #C3CABF;
+  --thread-node: 11px;
 
   --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
           "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
@@ -103,8 +108,9 @@ a { color: inherit; text-decoration: none; }
 }
 
 /* ── 版心 ───────────────────────────────────────────────── */
+/* 所有页面共用同一版心，切页时内容不再左右跳动。 */
 .app {
-  max-width: 700px;
+  max-width: var(--content-width);
   margin: 0 auto;
   padding: 0 20px calc(96px + env(safe-area-inset-bottom));
 }
@@ -166,8 +172,8 @@ a { color: inherit; text-decoration: none; }
 .record-title {
   font-family: var(--font-record);
   font-size: 27px;
-  line-height: 1.4;
-  letter-spacing: .01em;
+  line-height: 1.35;
+  letter-spacing: .02em;
 }
 
 /* ── 分区 ───────────────────────────────────────────────── */

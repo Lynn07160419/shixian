@@ -667,10 +667,15 @@ async function run() {
     const t = await thread('原事项名称');
     mount(await detail({ params: [String(t.id)] }));
     button(document, '编辑事项').click();
+    assert(!button(document, '保存基本信息'));
+    type(document.querySelector('[aria-label="事项名称"]'), '');
+    button(document, '完成编辑').click();
+    await waitFor(() => document.querySelector('.detail-editor .form-error')?.textContent.includes('请填写事项名称'));
+    equal(document.querySelector('.detail-page').dataset.editing, 'true');
     type(document.querySelector('[aria-label="事项名称"]'), '修改后的事项');
     equal(document.querySelector('.detail-page h1').textContent, '修改后的事项');
     equal(repo.getThread(t.id).title, '原事项名称');
-    equal(document.querySelector('.detail-editor__status').textContent, '尚未保存');
+    equal(document.querySelector('.detail-editor__status').textContent, '基本信息尚未保存，完成编辑时保存');
     const original = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (...args) {
       if (this.name === 'threads') throw new DOMException('quota', 'QuotaExceededError');
@@ -706,17 +711,76 @@ async function run() {
     assert(!document.querySelector('.sheet'));
     equal(document.querySelector('.detail-editor [aria-label="事项名称"]').value, '更新的项目');
     equal(document.querySelector('.detail-editor [aria-label="截止日"]').value, '2026-12-20');
-    button(document, '保存基本信息').click();
+    button(document, '完成编辑').click();
     await waitFor(() => repo.getThread(p.id).title === '更新的项目');
+    await waitFor(() => document.querySelector('.detail-page').dataset.editing === 'false');
     equal(document.querySelector('.detail-page h1').textContent, '更新的项目');
     equal(repo.getThread(p.id).due_date, '2026-12-20'); equal(repo.getThread(p.id).counterpart, '联络同事');
     equal(repo.getThread(p.id).status, 'waiting');
+    button(document, '编辑事项').click();
     button(document, '完结整件事').click();
     assert(document.querySelector('.sheet').textContent.includes('1 条子事线将标为已完结'));
     equal(repo.getThread(p.id).status, 'waiting');
     button(document.querySelector('.sheet'), '确认完结').click();
     await waitFor(() => repo.getThread(p.id).status === 'done');
     equal(repo.getThread(c.id).status, 'done');
+  });
+  await test('共享进展列全子事线，筛选时保留其他归属且不重复记录', async () => {
+    const p = await thread('总项目');
+    const a = await repo.createThread({ title: '流程', parent_id: p.id });
+    const b = await repo.createThread({ title: '道具', parent_id: p.id });
+    const outside = await thread('外部事项');
+    const entry = await repo.recordEntry({ content: '同时影响流程和道具的进展', threadIds: [p.id, a.id, b.id, outside.id] });
+    const links = repo.dump().links;
+    mount(await detail({ params: [String(p.id), 'records'] }));
+    equal(document.querySelectorAll('.tl-item').length, 1);
+    equal([...document.querySelectorAll('.tag--branch')].map((node) => node.textContent), ['流程', '道具']);
+    equal(document.querySelector('.tl-item__foot').textContent, '也挂在：外部事项');
+    chooseMenuOption(document.querySelector('button.record-filter'), b.id);
+    equal(document.querySelectorAll('.tl-item').length, 1);
+    equal([...document.querySelectorAll('.tag--branch')].map((node) => node.textContent), ['流程']);
+    equal(document.querySelector('.tl-item__foot').textContent, '也挂在：外部事项');
+    equal(repo.entriesOfThread(a.id)[0].id, entry.id);
+    equal(repo.entriesOfThread(b.id)[0].id, entry.id);
+    equal(repo.dump().links, links);
+  });
+  await test('统筹待办在查看和编辑时都保留在子事线下方', async () => {
+    const p = await thread('有统筹工作的项目');
+    const child = await repo.createThread({ title: '子事线', parent_id: p.id });
+    await repo.addTodo(p.id, '统筹确认');
+    await repo.addTodo(child.id, '分支任务');
+    mount(await detail({ params: [String(p.id)] }));
+    const check = () => {
+      equal(document.querySelector('.branch-overview').nextElementSibling.dataset.taskOwner, String(p.id));
+      equal(document.querySelector('[data-task-owner] [data-done="false"]').dataset.todoId, String(repo.todosOfThread(p.id)[0].id));
+    };
+    check();
+    button(document, '编辑事项').click(); check();
+    assert(button(document.querySelector('.work-lane'), '删除子事线'));
+    button(document, '完成编辑').click(); check();
+  });
+  await test('首页逾期待办按主事项含分支汇总计数，并保留实际定位目标', async () => {
+    const p = await thread('主项目');
+    const a = await repo.createThread({ title: '第一路', parent_id: p.id });
+    const b = await repo.createThread({ title: '第二路', parent_id: p.id });
+    const closed = await repo.createThread({ title: '已完结一路', parent_id: p.id });
+    const target = await repo.addTodo(a.id, '最早的逾期待办', '2020-01-01');
+    await repo.addTodo(p.id, '主事项逾期待办', '2020-01-02');
+    await repo.addTodo(b.id, '另一路逾期待办', '2020-01-03');
+    const done = await repo.addTodo(a.id, '已经完成', '2020-01-01'); await repo.updateTodo(done.id, { done: true });
+    await repo.addTodo(closed.id, '完结分支里的旧任务', '2020-01-01'); await repo.updateThread(closed.id, { status: 'done' });
+    const today = await thread('今天要做'); await repo.addTodo(today.id, '今天的任务', repo.todayYmd());
+    mount(await home());
+    equal(document.querySelector(`[data-thread-id="${p.id}"] .work-due`).textContent, '3 项待办逾期');
+    equal(document.querySelector(`[data-thread-id="${today.id}"] .work-due`).textContent, '1 项待办今天到期');
+    document.querySelector(`[data-thread-id="${p.id}"] .project__title`).click();
+    await waitFor(() => location.hash.includes(`todo=${target.id}`));
+    await repo.updateTodo(target.id, { done: true });
+    mount(await home());
+    equal(document.querySelector(`[data-thread-id="${p.id}"] .work-due`).textContent, '2 项待办逾期');
+    await repo.updateThread(p.id, { due_date: '2020-01-01' });
+    mount(await home());
+    equal(document.querySelector(`[data-thread-id="${p.id}"] .work-due`).textContent, '事项已逾期');
   });
   await test('进展视图按分支筛选，主线与分支共用记录不重复', async () => {
     const p = await thread('项目'); const a = await repo.createThread({ title: '甲分支', parent_id: p.id });
@@ -902,10 +966,10 @@ async function run() {
     equal(document.querySelectorAll('.work-map').length, 0);
     equal(document.querySelector('.project .task-meter').dataset.total, '2');
     equal(document.querySelector('.project .task-meter').dataset.done, '1');
-    equal([...document.querySelectorAll('.project .work-due')].map((node) => node.textContent), ['已逾期']);
+    equal([...document.querySelectorAll('.project .work-due')].map((node) => node.textContent), ['事项已逾期']);
     assert(!document.querySelector('.attention-strip__item'));
     const nav = document.querySelector('.topbar nav');
-    equal([...nav.querySelectorAll('a')].map((a) => a.hash), ['#/search', '#/inbox']);
+    equal([...nav.querySelectorAll('a')].map((a) => a.hash), ['#/search', '#/inbox', '#/settings']);
     equal(nav.querySelector('[href="#/inbox"]').getAttribute('aria-label'), '收件箱，1 条待归类');
     button(document, '新建事项').click(); button(document.querySelector('.sheet'), '一次建多件').click();
     type(document.querySelector('.sheet textarea'), '1. 新项目甲\n2．新项目乙\n项目\n新项目甲');
@@ -1057,9 +1121,19 @@ async function run() {
     button(document, p.title).click();
     await waitFor(() => document.querySelector('.work-todo.is-located')?.dataset.todoId === String(todo.id));
     equal(document.activeElement.getAttribute('aria-label'), todo.title);
+    const locatedTop = document.querySelector('.work-todo.is-located').getBoundingClientRect().top;
+    const wasUnobscured = locatedTop >= document.querySelector('.topbar').getBoundingClientRect().bottom + 8
+      && locatedTop < innerHeight - 80;
+    const beforeScroll = scrollY;
     button(document, '编辑事项').click();
     assert(document.activeElement.matches('button.work-todo__text'));
     equal(document.activeElement.closest('[data-todo-id]').dataset.todoId, String(todo.id));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const editedTop = document.querySelector('.work-todo.is-located').getBoundingClientRect().top;
+    // 短页面滚到底时无法再保持原坐标；有滚动空间时应保留位置。
+    const atBottom = Math.abs(scrollY - Math.max(0, document.documentElement.scrollHeight - innerHeight)) < 1;
+    if (wasUnobscured && !atBottom) assert(Math.abs(editedTop - locatedTop) < 2, `进入编辑后提醒目标发生跳动：${locatedTop} → ${editedTop}，滚动 ${beforeScroll} → ${scrollY}`);
+    assert(editedTop >= document.querySelector('.topbar').getBoundingClientRect().bottom, '编辑目标被顶栏遮挡');
     button(document, '完成编辑').click();
     equal(document.activeElement.getAttribute('aria-label'), todo.title);
     document.activeElement.click();

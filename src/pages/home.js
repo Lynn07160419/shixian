@@ -73,8 +73,8 @@ export async function render({ query = new URLSearchParams() } = {}) {
     onClick: (event) => followLink(event, `/schedules?date=${repo.todayYmd()}`) });
   const create = createButton(afterCreate, openBulk);
   const hero = el('div', { class: 'overview-hero' }, [
-    el('div', { class: 'grow' }, [el('h1', { class: 'record-title', text: '手头的事' }), summaryLine, scheduleLink]),
-    create,
+    el('div', { class: 'grow' }, [el('h1', { class: 'record-title', text: '手头的事' }), summaryLine]),
+    el('div', { class: 'overview-hero__actions' }, [scheduleLink, create]),
   ]);
   const { node: composer, refreshTargets } = composerCard({
     onSaved: ({ todo } = {}) => {
@@ -268,17 +268,32 @@ function project(thread, { filter, fresh, reminder, onPick, onStatusChange }) {
 function projectReminders() {
   // 分支的提醒汇总到所属主事项，同一件事只保留最紧急的一项。
   const reminders = new Map();
+  const counts = new Map();
+  const today = repo.todayYmd();
+  for (const todo of repo.dueTodos(Infinity)) {
+    if (!todo.thread) continue;
+    const mainId = repo.parentOf(todo.thread.id)?.id || todo.thread.id;
+    const count = counts.get(mainId) || { overdue: 0, today: 0 };
+    count[todo.due_date < today ? 'overdue' : 'today']++;
+    counts.set(mainId, count);
+  }
   for (const item of repo.attentionItems(Infinity)) {
     if (!item.thread) continue;
     const mainId = repo.parentOf(item.thread.id)?.id || item.thread.id;
     if (!reminders.has(mainId)) reminders.set(mainId, item);
+  }
+  for (const [id, item] of reminders) {
+    if (item.kind !== 'todo') continue;
+    const count = counts.get(id);
+    const reason = count.overdue ? `${count.overdue} 项待办逾期` : `${count.today} 项待办今天到期`;
+    reminders.set(id, { ...item, reason });
   }
   return reminders;
 }
 
 /** 新建与批量共用一个入口，写入失败仍保留表单。 */
 function createButton(onCreate, onBulk) {
-  return el('button', { class: 'btn btn--primary', text: '新建事项', onClick: () => createDialog(onCreate, onBulk) });
+  return el('button', { class: 'btn btn--primary', text: '新建事项', 'aria-haspopup': 'dialog', onClick: () => createDialog(onCreate, onBulk) });
 }
 
 function createDialog(onCreate, onBulk) {

@@ -52,12 +52,14 @@ function entryTime(iso) {
 
 function renderEntry(entry, { editing, onChange, currentThreadId, branchTitles, filteredBranchId }) {
   // 父线的时间线里混着分支记的事，用文字标出所属分支。
-  const branchId = branchTitles ? entry.thread_ids.find((id) => id !== filteredBranchId && branchTitles.has(id)) : null;
-  const branchName = branchId ? branchTitles.get(branchId) : null;
+  const branchIds = branchTitles
+    ? [...new Set(entry.thread_ids)].filter((id) => id !== filteredBranchId && branchTitles.has(id))
+    : [];
+  const shownBranches = new Set(branchIds);
 
   // 已经在「属于哪一路」里说过的，就别再在「也挂在」里重复一遍
   const others = currentThreadId
-    ? entry.threads.filter((t) => t.id !== Number(currentThreadId) && !branchTitles?.has(t.id))
+    ? entry.threads.filter((t) => t.id !== Number(currentThreadId) && t.id !== filteredBranchId && !shownBranches.has(t.id))
     : [];
 
   const foot = el('div', { class: 'tl-item__foot' });
@@ -85,13 +87,11 @@ function renderEntry(entry, { editing, onChange, currentThreadId, branchTitles, 
             title: `记于 ${momentLabel(entry.created_at)}`,
           })
         : null,
-      branchName
-        ? el('span', {
-            class: 'tag tag--branch',
-            text: branchName,
-            title: `这条记在「${branchName}」那一路`,
-          })
-        : null,
+      ...branchIds.map((id) => el('span', {
+        class: 'tag tag--branch',
+        text: branchTitles.get(id),
+        title: `这条记在「${branchTitles.get(id)}」那一路`,
+      })),
       editing ? el('button', {
         class: 'btn btn--sm record-edit tl-item__edit', text: '编辑记录',
         'aria-label': `编辑记录：${truncate(repo.entryPreview(entry), 48)}`, 'aria-haspopup': 'dialog',
