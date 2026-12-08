@@ -48,6 +48,34 @@ function validate(value, schema, path = '参数') {
   }
 }
 
+/**
+ * 模型常把「没有」写成 null，或把对象包成一段 JSON 文字。先按参数说明还原成它本来的意思，再做格式检查：
+ * 选填、且说明里不接受 null 的字段写了 null，当作没填；应是对象或数组却给了 JSON 文字，就解开。
+ * 说明里允许 null 的字段（例如清空日期）保持原样。
+ */
+function normalize(value, schema) {
+  if (!schema) return value;
+  const types = [].concat(schema.type);
+  if (typeof value === 'string' && !types.includes('string') && (types.includes('object') || types.includes('array'))) {
+    try {
+      const parsed = JSON.parse(value);
+      if (parsed && typeof parsed === 'object' && types.includes(Array.isArray(parsed) ? 'array' : 'object')) value = parsed;
+    } catch { /* 解不开就交给格式检查说明问题 */ }
+  }
+  if (Array.isArray(value) && schema.items) return value.map((item) => normalize(item, schema.items));
+  if (value && typeof value === 'object' && !Array.isArray(value) && schema.properties) {
+    const required = new Set(schema.required || []);
+    const result = {};
+    for (const [key, item] of Object.entries(value)) {
+      const property = schema.properties[key];
+      if (item === null && property && !required.has(key) && ![].concat(property.type).includes('null')) continue;
+      result[key] = property ? normalize(item, property) : item;
+    }
+    return result;
+  }
+  return value;
+}
+
 function requireRecord(table, id) {
   const record = repo.dump()[table].find((row) => row.id === id);
   if (!record) throw new Error('这条记录已不存在，请重新查询。');
@@ -90,8 +118,17 @@ export async function executeAssistantTool(call, tools, { expectedRevision } = {
   const { name, arguments: encoded } = call.function;
   const definition = tools.find((tool) => tool.function.name === name)?.function;
   if (!definition || !Object.hasOwn(ACTION_LABELS, name)) throw new Error('暂不支持这项操作。');
-  const args = JSON.parse(encoded);
-  validate(args, definition.parameters);
+  const args = normalize(JSON.parse(encoded), definition.parameters);
+  try {
+    validate(args, definition.parameters);
+  } catch (error) {
+    // 安排表格式不对时，让模型照说明改一次再交，而不是直接停在一句「格式不正确」上。
+    if (name === 'propose_schedule') {
+      error.outcome = { ok: false, retryable: true, code: 'schedule_format', error: error.message,
+        instruction: '按 propose_schedule 的参数说明重新调用：用不到的字段直接省略，不写 null；只有需要净学习时长或番茄钟的条目才填 focus，而且必须是包含 work_minutes、session_minutes、break_minutes 三个整数的对象。保留用户原来的要求，不向用户重复确认。' };
+    }
+    throw error;
+  }
   await repo.load();
   if (['query_classrooms', 'get_timetable', 'create_course', 'update_course', 'delete_course'].includes(name)) return executeStudyTool(name, args);
   if (name === 'get_records') return { ok: true, ...readRecords(args) };

@@ -51,6 +51,21 @@ window.fetch = async (resource, options = {}) => {
       if (index === 1) return proposed(plan('10:30–11:30'));
       if (mode === 'recover' && index === 2) return proposed(plan());
     }
+    if (mode === 'focus-null' && index === 1) return proposed({ date, title: '全天安排', items: [
+      { time: '15:00–16:10', text: '复盘错题', focus: { work_minutes: 60, session_minutes: 25, break_minutes: 5 } },
+      { time: '16:20–16:50', text: '学习部署术语', focus: null, thread_id: null, todo_id: null },
+    ] });
+    if (mode === 'focus-text' && index === 1) return proposed({ date, title: '全天安排', items: [
+      { time: '15:00–16:10', text: '复盘错题', focus: JSON.stringify({ work_minutes: 60, session_minutes: 25, break_minutes: 5 }) },
+    ] });
+    if (mode === 'format-retry') {
+      if (index === 1) return proposed({ date, title: '全天安排', items: [{ time: '15:00–16:10', text: '复盘错题', focus: '60分钟' }] });
+      if (index === 2) {
+        const result = JSON.parse(body.messages.at(-1).content);
+        assert(result.retryable && result.code === 'schedule_format' && result.instruction.includes('不写 null'), '格式错误没有交回模型修正');
+        return proposed({ date, title: '全天安排', items: [{ time: '15:00–16:10', text: '复盘错题', focus: { work_minutes: 60, session_minutes: 25, break_minutes: 5 } }] });
+      }
+    }
     if (mode === 'focus-retry') {
       if (index === 1) return proposed(focusPlan('14:00'));
       if (index === 2) return proposed(focusPlan('14:10'));
@@ -165,6 +180,21 @@ await test('聊天仍可按日期时段楼栋和容量查询教室', 'rooms', as
 await test('聊天仍区分没有教室数据和没有空闲教室', 'rooms-missing', async () => {
   await sendChat('查未覆盖日期'); assert(posts.length === 2 && !chat.error);
   await wait(() => document.querySelector('.assistant-log').textContent.includes('暂无完整教室数据'));
+});
+await test('非学习条目把 focus 写成 null 也能生成安排', 'focus-null', async () => {
+  await sendChat('排一下下午'); await wait(() => !!card());
+  assert(!chat.error, chat.error); assert(card().textContent.includes('学习部署术语') && card().textContent.includes('复盘错题'));
+  const draft = JSON.parse(posts[1].messages.find(row => row.role === 'tool').content);
+  assert(draft.ok, '安排没有生成');
+});
+await test('focus 被包成一段文字时按原意解开', 'focus-text', async () => {
+  await sendChat('排一下下午'); await wait(() => !!card());
+  assert(!chat.error, chat.error); assert(card().textContent.includes('复盘错题'));
+});
+await test('安排格式不对时交回模型改正，不停在「格式不正确」', 'format-retry', async () => {
+  await sendChat('排一下下午'); await wait(() => !!card());
+  assert(!chat.error, chat.error); assert(posts.length === 3, '应为：错误一次、改正一次、最后答复');
+  assert(!document.querySelector('#app').textContent.includes('格式不正确'), '界面仍显示内部格式错误');
 });
 destroy();
 const passed = results.filter(Boolean).length, summary = document.getElementById('summary');
