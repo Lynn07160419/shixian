@@ -19,6 +19,7 @@ study.json
 /.workbuddy/
 /docs/*
 !/docs/e2e-checklist.md
+!/docs/设计排查答复-2026-12-08.md
 /tools/concert-import.mjs
 /tools/import-concert.html
 /tools/参与人员暂定.png
