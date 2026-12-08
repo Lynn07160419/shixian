@@ -15,6 +15,7 @@ import { render as schedules } from '../src/pages/schedules.js';
 import { scheduleDraftPreview } from '../src/components/schedule.js';
 import { openQuickJump } from '../src/components/quick-jump.js';
 import { render as searchPage } from '../src/pages/search.js';
+import { pickThreads } from '../src/components/thread-picker.js';
 const results = [];
 const assert = (value, message = '断言失败') => { if (!value) throw new Error(message); };
 const equal = (a, b) => assert(JSON.stringify(a) === JSON.stringify(b), `${JSON.stringify(a)} ≠ ${JSON.stringify(b)}`);
@@ -1259,6 +1260,51 @@ async function run() {
       type(document.querySelector('input[type="search"]'), '道具');
       assert([...document.querySelectorAll('.thread__title')].some((node) => node.textContent.replace(/\s/g, '') === '中期音乐会›道具与卡片'));
       equal(other.status, 'active');
+    } finally {
+      if (saved === null) localStorage.removeItem('shixian:recent-threads'); else localStorage.setItem('shixian:recent-threads', saved);
+    }
+  });
+  await test('编辑主事项时可直接给某一路加带日期的待办，焦点落到新待办', async () => {
+    const parent = await thread('主事项'); const lane = await repo.createThread({ title: '物料', parent_id: parent.id });
+    await repo.createThread({ title: '另一路', parent_id: parent.id });
+    mount(await detail({ params: [String(parent.id)] }));
+    button(document, '编辑事项').click();
+    await waitFor(() => !!document.querySelector('.work-lane__add'));
+    equal(document.querySelectorAll('.work-lane__add').length, 2);
+    document.querySelector(`.work-lane[data-thread-id="${lane.id}"] .work-lane__add`).click();
+    const dialog = [...document.querySelectorAll('.sheet')].at(-1);
+    assert(dialog.textContent.includes('给「物料」加待办'));
+    type(dialog.querySelector('input:not([type="date"])'), '核对海报尺寸');
+    type(dialog.querySelector('input[type="date"]'), repo.addDays(repo.todayYmd(), 2));
+    button(dialog, '保存').click();
+    await waitFor(() => repo.todosOfThread(lane.id).length === 1);
+    equal(repo.todosOfThread(lane.id).map((todo) => [todo.title, todo.due_date]), [['核对海报尺寸', repo.addDays(repo.todayYmd(), 2)]]);
+    await waitFor(() => document.activeElement?.closest?.('.work-lane')?.dataset.threadId === String(lane.id));
+    assert(document.activeElement.textContent.includes('核对海报尺寸'));
+  });
+  await test('首页勾掉随手待办后可在提示里撤销', async () => {
+    const todo = await repo.addTodo(null, '交水电费');
+    mount(await home());
+    document.querySelector('.home-todos [role="checkbox"]').click();
+    await waitFor(() => repo.todosOfThread(null)[0].done);
+    const notice = await (async () => { await waitFor(() => [...document.querySelectorAll('.toast:not(.is-out)')].some((node) => node.textContent.includes('已完成「交水电费」'))); return [...document.querySelectorAll('.toast:not(.is-out)')].find((node) => node.textContent.includes('已完成「交水电费」')); })();
+    button(notice, '撤销').click();
+    await waitFor(() => !repo.todosOfThread(null)[0].done);
+    await waitFor(() => !!document.querySelector(`.home-todos [data-todo-id="${todo.id}"][data-done="false"]`));
+  });
+  await test('选择归属时最近打开的事排在最前面', async () => {
+    const first = await thread('先建的事'); const parent = await thread('主事项');
+    const lane = await repo.createThread({ title: '刚看过的一路', parent_id: parent.id });
+    const saved = localStorage.getItem('shixian:recent-threads');
+    localStorage.setItem('shixian:recent-threads', JSON.stringify([lane.id]));
+    try {
+      const picking = pickThreads({ single: true, title: '归到事项' });
+      await waitFor(() => !!document.querySelector('.sheet .pick-row'));
+      const titles = [...document.querySelectorAll('.sheet .pick-row__title')].map((node) => node.textContent);
+      equal(titles[0], '主事项 / 刚看过的一路');
+      assert(titles.includes('先建的事'));
+      closeSheets(); await picking.catch?.(() => {});
+      equal(first.title, '先建的事');
     } finally {
       if (saved === null) localStorage.removeItem('shixian:recent-threads'); else localStorage.setItem('shixian:recent-threads', saved);
     }

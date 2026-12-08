@@ -3,6 +3,7 @@
 import { el, icon, debounce, isComposing } from '../dom.js';
 import { sheet, toast } from '../ui.js';
 import * as repo from '../repo.js';
+import { recentThreadIds } from './quick-jump.js';
 
 /**
  * @param {object} opts
@@ -54,6 +55,10 @@ export function pickThreads({ selected = [], seed = '', title = '挂到哪条事
         for (const parent of repo.listThreads()) for (const child of parent.children) {
           if (child.status !== 'done' && !seen.has(child.id)) rows.push(child);
         }
+        // 刚打开过的事最可能就是要归进去的那件：排到最前面，其余保持原来的顺序。
+        const order = new Map(recentThreadIds().map((threadId, index) => [threadId, index]));
+        const rank = (t) => (order.has(t.id) ? order.get(t.id) : Number.MAX_SAFE_INTEGER);
+        rows.sort((a, b) => rank(a) - rank(b));
       }
 
       for (const [key, name] of pending) {

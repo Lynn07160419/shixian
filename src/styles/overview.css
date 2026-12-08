@@ -178,6 +178,13 @@
 .work-tasks + .work-latest { margin-top: 5px; }
 .work-latest__label { flex: none; }
 .work-latest__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 编辑时每路末尾的「加待办」 */
+.work-lane__add { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; padding-inline: 0; min-height: 36px; color: var(--accent-ink); font-size: 14px; }
+.work-lane__add-icon { display: flex; }
+.work-lane__add-icon svg { width: 14px; height: 14px; }
+@media (pointer: coarse) {
+  .work-lane__add { min-height: 44px; }
+}
 
 .detail-page .thread-head { padding-top: 12px; }
 .detail-page .thread-head__meta { margin: 7px 0 0; gap: 5px 15px; }
@@ -526,3 +533,11 @@ body:has(.capture-fab.is-shown) .toast-wrap { bottom: calc(80px + env(safe-area-
   .project { padding-bottom: 18px; }
   .project__meta { min-height: 28px; }
 }
+
+/* 第一次打开时的说明：三步就是这个产品的用法，所以用编号 */
+.home-welcome { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--line-strong); }
+.home-welcome__title { font-family: var(--font-record); font-size: 20px; font-weight: 400; letter-spacing: .02em; }
+.home-welcome__steps { margin: 14px 0 18px; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 10px; }
+.home-welcome__steps li { counter-increment: step; display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 4px; color: var(--ink-2); font-size: 15px; line-height: 1.65; }
+.home-welcome__steps li::before { content: counter(step); color: var(--accent); font-family: var(--font-record); font-size: 17px; line-height: 1.5; }
+.home-welcome__start { padding-inline: 0; font-size: 15px; }

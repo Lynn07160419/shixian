@@ -76,7 +76,19 @@ export function editTodo(todo, onChange) {
   });
 }
 
-function todoForm({ title, content, dueDate, onSave, onRemove, onChange }) {
+/** 给某一路直接加一条待办：和修改待办用同一张表，可以当场定日期。 */
+export function addTodoDialog(thread, onChange) {
+  return todoForm({
+    title: `给「${thread.title}」加待办`, content: '', dueDate: null, savedText: '已加上待办',
+    onSave: async (content, date) => {
+      const todo = await repo.addTodo(thread.id, content.trim(), date);
+      return { todoId: todo.id, operation: 'edit' };
+    },
+    onChange,
+  });
+}
+
+function todoForm({ title, content, dueDate, onSave, onRemove, onChange, savedText = '已保存待办' }) {
   const text = el('input', { class: 'field', value: content, placeholder: '下一步具体要做什么', 'aria-label': '待办内容' });
   const date = el('input', { class: 'field', type: 'date', value: dueDate || '', 'aria-label': '待办日期' });
   const error = el('p', { class: 'form-error', role: 'alert' });
@@ -107,7 +119,7 @@ function todoForm({ title, content, dueDate, onSave, onRemove, onChange }) {
   }
   function submit() {
     if (!text.value.trim()) return;
-    commit(() => onSave(text.value, date.value || null), '已保存待办');
+    commit(() => onSave(text.value, date.value || null), savedText);
   }
   text.addEventListener('input', sync);
   date.addEventListener('input', sync);

@@ -66,7 +66,17 @@ export async function render({ query = new URLSearchParams() } = {}) {
   const deleteBtn = el('button', { class: 'btn btn--danger', text: '删除所选', 'aria-haspopup': 'dialog', onClick: deleteSelected });
   const mergeBtn = el('button', { class: 'btn btn--primary', text: '合并事项', 'aria-haspopup': 'dialog', onClick: mergeSelected });
   const batchBar = el('div', { class: 'batch-actions home-batch-actions' }, [count, deleteBtn, mergeBtn, hint]);
-  body.append(toolbar, list, batchBar);
+  // 第一次打开、一件事都还没有时：用三句话说清楚怎么用，再给一个开始的按钮。空白页是邀请，不是死胡同。
+  const welcome = el('section', { class: 'home-welcome', 'aria-labelledby': 'home-welcome-title', hidden: true }, [
+    el('h2', { class: 'home-welcome__title', id: 'home-welcome-title', text: '从一件手头的事开始' }),
+    el('ol', { class: 'home-welcome__steps' }, [
+      el('li', { text: '新建一件事，比如「中期音乐会」。要分几路推进，就在里面建子事线。' }),
+      el('li', { text: '每一路写下接下来要做的待办，做完就勾掉。' }),
+      el('li', { text: '收到消息、有了进展，写进上面的输入框，记到对应的事上；来不及归类就先记下来。' }),
+    ]),
+    el('button', { class: 'btn btn--primary home-welcome__start', type: 'button', 'aria-haspopup': 'dialog', text: '新建第一件事', onClick: () => createDialog(afterCreate, openBulk) }),
+  ]);
+  body.append(toolbar, list, batchBar, welcome);
   const nav = homeNav();
   const summaryLine = el('p', { class: 'overview-hero__sub' });
   const scheduleLink = el('a', { class: 'home-schedule-link', dataset: { navKey: 'home:schedules' },
@@ -142,9 +152,22 @@ export async function render({ query = new URLSearchParams() } = {}) {
     replaceRouteQuery({ status: filter === 'open' ? null : filter });
     paint();
   }
-  function afterTodoChange({ todoId, nextTodoId, operation }) {
+  let undoToast = null;
+  function afterTodoChange({ todoId, todoTitle, nextTodoId, operation }) {
     if (!page.isConnected) return;
     paint();
+    // 和详情页一样：勾掉之后给一次反悔的机会。
+    if (operation === 'complete') {
+      undoToast?.();
+      undoToast = toast(`已完成「${todoTitle}」`, {
+        action: '撤销', duration: 6500, onAction: async () => {
+          try {
+            await repo.updateTodo(todoId, { done: false });
+            if (page.isConnected) afterTodoChange({ todoId, operation: 'reopen' });
+          } catch (error) { toast(error.message); }
+        },
+      });
+    }
     const id = operation === 'complete' ? nextTodoId : todoId;
     const row = quickTodos.querySelector(`[data-todo-id="${id}"]`) || quickTodos.querySelector('[data-done="false"]');
     const control = operation === 'edit' ? 'button.todo__text' : '[role="checkbox"]';
@@ -204,6 +227,7 @@ export async function render({ query = new URLSearchParams() } = {}) {
     list.replaceChildren();
     rows.clear();
     batchBar.hidden = !selecting || !all.length;
+    welcome.hidden = all.length > 0;
     if (!all.length) {
       filters.close();
       return;

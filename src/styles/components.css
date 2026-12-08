@@ -147,7 +147,12 @@ textarea.field { resize: vertical; min-height: 96px; font-size: 16px; }
   border-radius: var(--r-sm);
   background: var(--surface);
 }
-button.thread:hover { border-color: var(--line-strong); }
+/* 悬停是「这里能点」的提示，只能加强、不能减弱：用一层很浅的底色，保留状态色边框。
+   只在真有鼠标悬停的设备上生效，手机点完不会「粘」着一个悬停样子。 */
+@media (hover: hover) {
+  button.thread { transition: background-color .14s ease; }
+  button.thread:hover { background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface)); }
+}
 .thread[data-status="active"] { border-color: color-mix(in srgb, var(--accent) 40%, var(--line-strong)); }
 .thread[data-status="waiting"] { border-color: color-mix(in srgb, var(--wait) 40%, var(--line-strong)); }
 .thread[data-status="done"] { border-color: var(--line); }

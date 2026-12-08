@@ -1,8 +1,8 @@
 /** 子事线总览：先看待办，最近的进展一行带过。 */
-import { el } from '../dom.js';
+import { el, icon } from '../dom.js';
 import { followLink } from '../router.js';
 import { dueLabel, dueTone, truncate, ymd, daysBetween } from '../format.js';
-import { editTodo, todoCheckbox } from './todo-list.js';
+import { editTodo, todoCheckbox, addTodoDialog } from './todo-list.js';
 import { confirmThreadDeletion } from './thread-delete.js';
 import { editWorkStatus, STATUS_LABEL } from './work-status.js';
 import * as repo from '../repo.js';
@@ -90,6 +90,11 @@ function workLane(thread, { editing, revealTodoId, onChange }) {
   } else if (!todos.length && !editing && !thread.last_entry && thread.status === 'active') {
     taskList.appendChild(el('p', { class: 'work-lane__note', text: '暂无待办' }));
   }
+  // 编辑时每一路都能直接加待办；按钮紧跟在未完成的待办后面（「已完成」之前），就是新待办会出现的位置。
+  if (editing) taskList.appendChild(el('button', {
+    class: 'btn btn--sm work-lane__add', type: 'button', 'aria-haspopup': 'dialog',
+    'aria-label': `给「${thread.title}」加待办`, onClick: () => addTodoDialog(thread, onChange),
+  }, [el('span', { class: 'work-lane__add-icon', html: icon.plus, 'aria-hidden': 'true' }), '加待办']));
   if (showCompleted) taskList.appendChild(el('details', {
     class: 'work-completed', dataset: { completedThread: String(thread.id) },
   }, [

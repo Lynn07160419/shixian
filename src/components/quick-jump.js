@@ -244,6 +244,12 @@ export function openShortcutHelp() {
 }
 
 /* ── 全局快捷键 ── */
+function focusWhenReady(selector, frames = 90) {
+  const node = document.querySelector(selector);
+  if (node && !node.disabled) { node.focus({ preventScroll: true }); node.scrollIntoView({ block: 'nearest' }); return; }
+  if (frames > 0) requestAnimationFrame(() => focusWhenReady(selector, frames - 1));
+}
+
 function isTyping(target) {
   return !!target?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]');
 }
@@ -267,10 +273,18 @@ export function installShortcuts() {
       openQuickJump();
     } else if (event.key === 'n' || event.key === 'N') {
       const box = document.querySelector('#app .compose textarea');
-      if (!box || box.disabled) return;
+      if (box && !box.disabled) {
+        event.preventDefault();
+        box.focus({ preventScroll: true });
+        box.scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      // 详情总览没有输入框：切到这件事的「进展记录」，光标直接落进输入框。
+      const found = /^#\/thread\/(\d+)(?:\/todos)?(?:[/?]|$)/.exec(location.hash);
+      if (!found) return;
       event.preventDefault();
-      box.focus({ preventScroll: true });
-      box.scrollIntoView({ block: 'nearest' });
+      go(`/thread/${found[1]}/records`, { replace: true });
+      focusWhenReady('#app .compose textarea');
     } else if (event.key === '?') {
       event.preventDefault();
       openShortcutHelp();
