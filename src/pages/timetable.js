@@ -10,6 +10,7 @@ export function destroy() { controller?.abort(); controller = null; }
 
 export async function render({ query = new URLSearchParams() } = {}) {
   controller?.abort(); controller = new AbortController();
+  const signal = controller.signal;
   const page = el('div', { class: 'overview-page timetable-page' });
   const body = el('div', { 'aria-live': 'polite' });
   let date = /^\d{4}-\d{2}-\d{2}$/.test(query.get('date') || '') ? query.get('date') : todayYmd();
@@ -24,7 +25,7 @@ export async function render({ query = new URLSearchParams() } = {}) {
     setChatDraft(`帮我查看 ${date} 的课表，我想调整课程或有事时间。`);
     go('/assistant');
   } });
-  page.append(topbar({ back: true, title: '课表', actions: [chat] }),
+  page.append(topbar({ back: true, title: '课表', actions: [chat], backFallback: () => `/schedules?date=${date}` }),
     el('div', { class: 'timetable-tools' }, [dateInput,
       el('a', { href: 'https://39.96.206.228/my/', text: '打开去哪儿自习', class: 'btn' })]), body);
   async function paint() {
@@ -32,7 +33,7 @@ export async function render({ query = new URLSearchParams() } = {}) {
     body.replaceChildren(el('p', { class: 'muted', text: '正在读取课表…' }));
     try {
       const result = await readTimetable({ start: date, end: date });
-      if (current !== ticket) return;
+      if (signal.aborted || current !== ticket) return;
       body.replaceChildren();
       if (!result.connected) {
         body.append(el('p', { class: 'muted', text: '请在正式站查看已关联的自习课表。' }));
@@ -42,13 +43,13 @@ export async function render({ query = new URLSearchParams() } = {}) {
         body.append(el('p', { class: 'small muted', text: '这些时段已占用，安排其他任务时会避开。' }), busyTimes(result.events));
       }
     } catch (error) {
-      if (current !== ticket) return;
+      if (signal.aborted || current !== ticket) return;
       body.replaceChildren(el('p', { class: 'form-error', role: 'alert', text: error.message }),
         el('button', { class: 'btn btn--primary', text: '重新读取', onClick: paint }));
     }
   }
-  window.addEventListener('focus', paint, { signal: controller.signal });
-  await paint();
+  window.addEventListener('focus', paint, { signal });
+  paint();
   bindStickyTopbar(page);
   return page;
 }

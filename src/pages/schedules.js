@@ -9,10 +9,15 @@ import * as repo from '../repo.js';
 import { readTimetable } from '../study.js';
 import { sharedMode } from '../sync.js';
 
+let controller = null;
+export function destroy() { controller?.abort(); controller = null; }
+
 export async function render({ query = new URLSearchParams() } = {}) {
+  controller?.abort(); controller = new AbortController();
+  const signal = controller.signal;
   const page = el('div', { class: 'overview-page schedule-page' });
   const body = el('div');
-  const busy = el('section', { class: 'schedule-busy', hidden: true });
+  const busy = el('section', { class: 'schedule-busy', role: 'status', hidden: true });
   const requested = query.get('date');
   let calendarTicket = 0;
   let date = /^\d{4}-\d{2}-\d{2}$/.test(requested || '') ? requested : repo.todayYmd();
@@ -55,18 +60,29 @@ export async function render({ query = new URLSearchParams() } = {}) {
   }
   async function refreshTimetable(selected) {
     const ticket = ++calendarTicket;
-    busy.hidden = true;
+    busy.hidden = !sharedMode;
+    busy.replaceChildren(el('p', { class: 'small muted', text: '正在读取课表…' }));
     try {
       const result = await readTimetable({ start: selected, end: selected });
-      if (date !== selected || ticket !== calendarTicket) return;
+      if (signal.aborted || date !== selected || ticket !== calendarTicket) return;
       busy.hidden = true;
       const schedule = repo.scheduleOn(selected);
-      if (schedule) body.querySelector('.schedule-table')?.replaceWith(scheduleTable(schedule, {
+      const previous = body.querySelector('.schedule-table');
+      const active = previous?.contains(document.activeElement) ? document.activeElement : null;
+      const item = active?.dataset.scheduleItem;
+      const navKey = active?.dataset.navKey;
+      const table = schedule ? scheduleTable(schedule, {
         events: result.events, interactive: true, onChange: (index, done) => toggle(schedule, index, done),
-      }));
-      else if (result.events.length) body.prepend(scheduleTable({ date: selected, items: [] }, { events: result.events }));
+      }) : result.events.length ? scheduleTable({ date: selected, items: [] }, { events: result.events }) : null;
+      if (table) {
+        if (previous) previous.replaceWith(table);
+        else body.prepend(table);
+        const focus = item !== undefined ? table.querySelector(`[data-schedule-item="${item}"]`)
+          : navKey ? [...table.querySelectorAll('[data-nav-key]')].find(node => node.dataset.navKey === navKey) : null;
+        focus?.focus({ preventScroll: true });
+      } else previous?.remove();
     } catch (error) {
-      if (date !== selected || ticket !== calendarTicket) return;
+      if (signal.aborted || date !== selected || ticket !== calendarTicket) return;
       busy.hidden = false;
       busy.replaceChildren(el('p', { class: 'form-error', text: error.message }),
         el('button', { class: 'btn btn--sm', text: '重新读取课表', onClick: () => refreshTimetable(date) }));
@@ -94,6 +110,13 @@ export async function render({ query = new URLSearchParams() } = {}) {
     });
     if (result && page.isConnected) { paint(); picker.button.focus({ preventScroll: true }); }
   }
+  // 课表在另一平台修改，不会产生事线记录的修订通知。
+  const refreshOnReturn = () => {
+    if (document.visibilityState !== 'hidden' && page.dataset.editing !== 'true') refreshTimetable(date);
+  };
+  window.addEventListener('focus', refreshOnReturn, { signal });
+  window.addEventListener('pageshow', refreshOnReturn, { signal });
+  document.addEventListener('visibilitychange', refreshOnReturn, { signal });
   paint();
   bindStickyTopbar(page);
   return page;

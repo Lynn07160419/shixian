@@ -1,6 +1,29 @@
 /** 当前标签页的草稿；文字保存在会话中，附件只暂存在内存。 */
 const drafts = new Map();
 const targets = new Map();
+const infoDrafts = new Map();
+
+/** 基本信息草稿按记录身份隔离，刷新或重新登录后仍可继续编辑。 */
+export function getInfoDraft(key) {
+  if (!infoDrafts.has(key)) {
+    let stored = {};
+    try { stored = JSON.parse(sessionStorage.getItem(`shixian:info-draft:${key}`) || '{}'); } catch { /* 会话存储不可用时仍保留内存草稿 */ }
+    infoDrafts.set(key, cleanInfoDraft(stored));
+  }
+  return infoDrafts.get(key);
+}
+export function saveInfoDraft(key, value) {
+  const draft = cleanInfoDraft(value);
+  infoDrafts.set(key, draft);
+  try {
+    if (Object.keys(draft).length) sessionStorage.setItem(`shixian:info-draft:${key}`, JSON.stringify(draft));
+    else sessionStorage.removeItem(`shixian:info-draft:${key}`);
+  } catch { /* 当前页面仍保留草稿 */ }
+}
+function cleanInfoDraft(value) {
+  return Object.fromEntries(['title', 'due_date', 'counterpart']
+    .filter(key => typeof value?.[key] === 'string').map(key => [key, value[key]]));
+}
 export function getDraft(key) {
   if (!drafts.has(key)) {
     let saved = {};

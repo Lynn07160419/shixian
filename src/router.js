@@ -112,6 +112,7 @@ async function handle({ locate = false } = {}) {
   const { raw, path, query } = readRoute();
   const samePage = lastRaw === raw;
   const previousScroll = window.scrollY;
+  const previousFocusKey = document.activeElement?.dataset.navKey;
   const returning = restoreScroll;
   restoreScroll = false;
   if (nextDepth !== null) {
@@ -165,7 +166,12 @@ async function handle({ locate = false } = {}) {
   collect();
 
   lastRaw = raw;
-  if (samePage && !locate) { window.scrollTo(0, previousScroll); return; }
+  if (samePage && !locate) {
+    window.scrollTo(0, previousScroll);
+    if (previousFocusKey) [...host.querySelectorAll('[data-nav-key]')]
+      .find(node => node.dataset.navKey === previousFocusKey)?.focus({ preventScroll: true });
+    return;
+  }
   window.scrollTo(0, saved?.scroll || 0);
   if (!saved && locateItem(query)) return;
   const keys = saved?.key ? [...host.querySelectorAll('[data-nav-key]')] : [];

@@ -696,6 +696,22 @@ async function run() {
     equal(document.querySelector('.project__title').textContent, '修改后的事项');
     equal(document.querySelector('.home-schedule-link').textContent, '安排表');
   });
+  await test('返回未保存的基本信息自动恢复编辑，已提交的同值草稿不反复出现', async () => {
+    const t = await thread('原名称');
+    mount(await detail({ params: [String(t.id)] }));
+    button(document, '编辑事项').click();
+    type(document.querySelector('[aria-label="事项名称"]'), '恢复的名称');
+    destroyDetail(); mount(await home());
+    mount(await detail({ params: [String(t.id)] }));
+    equal(document.querySelector('.detail-page').dataset.editing, 'true');
+    equal(document.querySelector('[aria-label="事项名称"]').value, '恢复的名称');
+    destroyDetail(); mount(await home());
+    // 模拟服务端提交成功、但旧页面没收到保存结果后重新打开。
+    await repo.updateThread(t.id, { title: '恢复的名称' });
+    mount(await detail({ params: [String(t.id)] }));
+    equal(document.querySelector('.detail-page').dataset.editing, 'false');
+    equal(document.querySelector('.detail-page h1').textContent, '恢复的名称');
+  });
   await test('页内改分支状态保留基本信息草稿，整件完结直接进入确认', async () => {
     const p = await thread('项目'); const c = await repo.createThread({ title: '唯一分支', parent_id: p.id });
     mount(await detail({ params: [String(p.id)] }));

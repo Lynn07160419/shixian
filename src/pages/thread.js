@@ -14,10 +14,19 @@ import { confirmThreadDeletion } from '../components/thread-delete.js';
 import { renderWorkMap, taskMeter, statusMark } from '../components/work-map.js';
 import { editWorkStatus, pickWorkStatus } from '../components/work-status.js';
 import { topbar, bindStickyTopbar } from '../components/topbar.js';
+import { getInfoDraft, saveInfoDraft } from '../drafts.js';
 
 let teardown = null;
 let editingId = null;
-const infoDrafts = new Map();
+
+function pendingInfo(thread) {
+  const key = `${thread.id}:${thread.created_at}`;
+  const stored = getInfoDraft(key);
+  const current = { title: thread.title, due_date: thread.due_date || '', counterpart: thread.counterpart || '' };
+  const draft = Object.fromEntries(Object.entries(stored).filter(([field, value]) => value.trim() !== current[field]));
+  if (Object.keys(draft).length !== Object.keys(stored).length) saveInfoDraft(key, draft);
+  return draft;
+}
 
 export function destroy({ next, params } = {}) {
   teardown?.();
@@ -49,7 +58,9 @@ export async function render({ params, query = new URLSearchParams() }) {
   let recordFilter = query.get('filter') || 'all';
   let locatedTodo = queryId(query, 'todo');
 
-  let editing = editingId === id;
+  const savedDraft = pendingInfo(thread);
+  let editing = editingId === id || Object.keys(savedDraft).length > 0;
+  if (editing) editingId = id;
   let savingInfo = false;
   let submitInfo = null;
   let completionToast = null;
@@ -242,7 +253,7 @@ export async function render({ params, query = new URLSearchParams() }) {
     const head = el('div', { class: 'thread-head' });
 
     const parent = repo.parentOf(t.id);
-    const draftName = editing ? infoDrafts.get(`${t.id}:${t.created_at}`)?.title : null;
+    const draftName = editing ? getInfoDraft(`${t.id}:${t.created_at}`).title : null;
     head.appendChild(el('h1', { class: 'record-title', text: draftName?.trim() || t.title }));
     head.appendChild(el('div', { class: 'thread-head__meta' }, [
       t.children.length ? statusMark(t) : editing ? null : pickWorkStatus(t, afterQuickStatus),
@@ -361,7 +372,7 @@ export async function render({ params, query = new URLSearchParams() }) {
   function editInfo(t) {
     const key = `${t.id}:${t.created_at}`;
     const original = { title: t.title, due_date: t.due_date || '', counterpart: t.counterpart || '' };
-    const draft = infoDrafts.get(key) || {};
+    const draft = getInfoDraft(key);
     const input = (field, label, type = 'text') => el('input', {
       class: 'field', id: `edit-${field}`, type, value: draft[field] ?? original[field], 'aria-label': label,
     });
@@ -405,8 +416,7 @@ export async function render({ params, query = new URLSearchParams() }) {
     }
     function remember() {
       const draft = changes();
-      if (Object.keys(draft).length) infoDrafts.set(key, draft);
-      else infoDrafts.delete(key);
+      saveInfoDraft(key, draft);
       return draft;
     }
     function onInput() {
@@ -454,16 +464,15 @@ export async function render({ params, query = new URLSearchParams() }) {
         return false;
       }
       savingInfo = false;
-      const remaining = { ...infoDrafts.get(key) };
+      const remaining = { ...getInfoDraft(key) };
       for (const [field, value] of Object.entries(submitted)) {
         if (remaining[field] === value) delete remaining[field];
       }
-      if (Object.keys(remaining).length) infoDrafts.set(key, remaining);
-      else infoDrafts.delete(key);
+      saveInfoDraft(key, remaining);
       if (page.isConnected) {
         paint();
         editButton.focus({ preventScroll: true });
-      }
+      } else document.dispatchEvent(new Event('shixian:records-saved'));
       toast('已保存事项');
       return true;
     }
@@ -487,7 +496,7 @@ export async function render({ params, query = new URLSearchParams() }) {
           : ['attach', '挂到另一件事下面', () => pickParent(t)],
       ['delete', parent ? '删除子事线' : '删除事项', async () => {
         if (await confirmThreadDeletion(id) && page.isConnected) {
-          infoDrafts.delete(`${t.id}:${t.created_at}`);
+          saveInfoDraft(`${t.id}:${t.created_at}`, {});
           go(parent ? `/thread/${parent.id}` : '/', { replace: true });
         }
       }, true],

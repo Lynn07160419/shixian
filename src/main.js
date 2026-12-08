@@ -91,7 +91,11 @@ function watchExternalChanges() {
   document.addEventListener('visibilitychange', queueRefresh);
   window.addEventListener('focus', queueRefresh);
   repo.onExternalChange(queueRefresh);
-  if (!sharedMode) return;
+  document.addEventListener('shixian:records-saved', () => {
+    // 同标签页的慢保存可能在离开编辑页后才完成，内存修订号已更新。
+    needsRefresh = true;
+    refreshExternal();
+  });
 
   // 不丢弃编辑期间收到的通知。草稿、弹窗或输入焦点解除后再刷新。
   const observer = new MutationObserver(refreshExternal);
@@ -101,6 +105,7 @@ function watchExternalChanges() {
   document.addEventListener('focusout', () => {
     if (pending || needsRefresh) setTimeout(refreshExternal, 0);
   });
+  if (!sharedMode) return;
   window.addEventListener('online', queueRefresh);
   watchSharedRevisions((revision) => {
     if (revision !== repo.revision()) queueRefresh();
