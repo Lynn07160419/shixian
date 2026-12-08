@@ -184,5 +184,9 @@ node tools/test-server.mjs
 
 手工验收步骤见 `docs/e2e-checklist.md`。
 
+## 发布
+
+在这台 Mac 的终端运行 `bash tools/deploy-sync.sh`。脚本只替换服务器上 `/var/www/shixian-shared` 的静态文件，不动同步服务、数据库、Nginx 和其他网站；先推送 GitHub（推送前核对仓库仍是私有），再上传、逐个文件校验、备份旧版本后切换，最后比对公网实际拿到的文件。验收不过或中途按 Ctrl-C，会自动换回旧版本。线上有、新版本里没有的文件会先列出来让你确认。日志写在 `docs/deploy-logs/`（不进 Git）。
+
 
 安排表／课表往返可在独立测试站打开 `/tests/schedule-navigation.html`，使用 390px iframe 和模拟接口，覆盖慢网加载、直接返回、失败重试、勾选焦点、外部课表更新与 AI 往返，不连接正式站。运行 `node --test tests/info-drafts.mjs` 可验证基本信息草稿的会话恢复、记录身份隔离和存储不可用时的内存保留。
