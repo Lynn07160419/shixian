@@ -20,6 +20,8 @@ export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(
 export const modKey = isMac ? '⌘' : 'Ctrl ';
 
 /* ── 最近打开：存在本机浏览器里，读写失败（无痕模式等）也不影响使用 ── */
+/** 最近打开过的事项编号，越新越靠前。搜索页也用它。 */
+export function recentThreadIds() { return readRecent(); }
 function readRecent() {
   try {
     const ids = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');

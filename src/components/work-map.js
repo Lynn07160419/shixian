@@ -23,8 +23,12 @@ export function taskMeter(thread) {
   const done = thread.done_todos || 0;
   const total = done + (thread.open_todos || 0);
   const meter = el('div', { class: 'task-meter', dataset: { total: String(total), done: String(done) } }, [
-    el('span', { class: 'task-meter__label', text: total ? `待办完成 ${done} / ${total}` : '还没列待办' }),
+    // 「完成」两个字在手机上省掉，读作「待办 1 / 11」，一行就能放下。
+    el('span', { class: 'task-meter__label' }, total
+      ? ['待办', el('span', { class: 'task-meter__word', text: '完成' }), ` ${done} / ${total}`]
+      : ['还没列待办']),
   ]);
+  meter.style.setProperty('--done-ratio', total ? String(done / total) : '0');
   if (total) meter.appendChild(el('div', {
     class: 'task-meter__track', role: 'progressbar',
     'aria-label': `${thread.title}的待办完成情况`,

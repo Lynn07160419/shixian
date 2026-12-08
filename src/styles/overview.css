@@ -440,3 +440,89 @@ button.work-todo__text:hover > span:first-child, button.todo__text:hover { text-
 .history-view .timeline:not(:has(.tl-day)) { padding-inline-start: 0; }
 .history-view .timeline:not(:has(.tl-day))::before { display: none; }
 .overview-empty + .btn { padding-inline-start: 0; }
+
+/* ── 第二轮：手机单手操作 ─────────────────────────────────────── */
+
+/* 记一笔：输入框离开屏幕时才出现在右下角，拇指最顺手的位置。 */
+.capture-fab {
+  position: fixed;
+  right: calc(16px + env(safe-area-inset-right));
+  bottom: calc(18px + env(safe-area-inset-bottom) + var(--keyboard-inset, 0px));
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 48px;
+  padding: 0 18px 0 14px;
+  border-radius: 24px;
+  background: var(--accent);
+  color: #F7F7F2;
+  font-size: 15px;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgba(27, 29, 25, .18), 0 1px 3px rgba(27, 29, 25, .12);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(10px);
+  transition: opacity .16s ease, transform .16s ease, visibility 0s linear .16s;
+}
+.capture-fab.is-shown { opacity: 1; visibility: visible; transform: none; transition: opacity .16s ease, transform .16s ease; }
+.capture-fab:active { transform: scale(.97); }
+.capture-fab__icon { display: flex; }
+.capture-fab__icon svg { width: 18px; height: 18px; }
+.home-page:has(.project-list--selecting) .capture-fab { display: none; }
+body:has(.capture-fab.is-shown) .toast-wrap { bottom: calc(80px + env(safe-area-inset-bottom)); }
+@media (min-width: 768px) { .capture-fab { display: none; } }
+@media (max-width: 767px) { .home-page { padding-bottom: 72px; } }
+
+/* 首页一屏多看几件事：手机上把完成刻度收成标题右侧的小圆环，省下一整行。 */
+@media (max-width: 639px) {
+  .project-list:not(.project-list--selecting) .project__head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "title meter" "meta meta";
+    column-gap: 14px;
+    row-gap: 2px;
+    align-items: start;
+  }
+  .project-list:not(.project-list--selecting) .project__head > .grow { display: contents; }
+  .project-list:not(.project-list--selecting) .project__head h2 { grid-area: title; min-width: 0; }
+  .project-list:not(.project-list--selecting) .project__meta { grid-area: meta; }
+  .project-list:not(.project-list--selecting) .project__aside { grid-area: meter; width: auto; margin-top: 7px; }
+  .project__aside .task-meter { display: inline-flex; align-items: center; gap: 6px; width: auto; min-width: 0; flex: none; }
+  .project__aside .task-meter__track, .project__aside .task-meter__word { display: none; }
+  .project__aside .task-meter__label { white-space: nowrap; }
+  .project__aside .task-meter:not([data-total="0"])::before {
+    content: "";
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: conic-gradient(var(--accent) calc(var(--done-ratio, 0) * 1turn), var(--line-strong) 0);
+    -webkit-mask: radial-gradient(circle, transparent 3.6px, #000 4.2px);
+    mask: radial-gradient(circle, transparent 3.6px, #000 4.2px);
+  }
+  .project { padding-block: 14px; }
+}
+
+/* 手指比鼠标粗：常点的小控件，点按范围补到约 44px，外观不变。 */
+@media (pointer: coarse) {
+  .work-todo { padding-block: 7px; }
+  .work-todo .todo__box::after { inset: -10px -8px -10px -19px; }
+  .view-tab { position: relative; }
+  .view-tab::after { content: ""; position: absolute; inset: 0 -12px; }
+  .app .topbar .btn { min-height: 44px; }
+  .app .inbox-row__acts .btn, .app .thread--inbox .btn--sm { min-height: 44px; }
+}
+
+/* 搜索结果里的子事线带上主事项名 */
+.thread__parent { color: var(--ink-3); font-weight: 400; }
+.thread__sep { color: var(--line-strong); }
+
+/* 首页状态选择：触屏上点按范围仍是 44px，但只向下、向两侧扩，不向上侵入标题；
+   看起来和没有选择器的行一样紧凑，各行高度一致。 */
+@media (pointer: coarse) {
+  .project__meta .choice-menu__button.work-status--picker { position: relative; min-height: 28px; margin-block: 0; }
+  .project__meta .choice-menu__button.work-status--picker::after { content: ""; position: absolute; inset: 0 -8px -16px; }
+  .project { padding-bottom: 18px; }
+  .project__meta { min-height: 28px; }
+}

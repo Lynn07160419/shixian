@@ -14,6 +14,7 @@ import { executeAssistantTool } from '../src/assistant-actions.js';
 import { render as schedules } from '../src/pages/schedules.js';
 import { scheduleDraftPreview } from '../src/components/schedule.js';
 import { openQuickJump } from '../src/components/quick-jump.js';
+import { render as searchPage } from '../src/pages/search.js';
 const results = [];
 const assert = (value, message = '断言失败') => { if (!value) throw new Error(message); };
 const equal = (a, b) => assert(JSON.stringify(a) === JSON.stringify(b), `${JSON.stringify(a)} ≠ ${JSON.stringify(b)}`);
@@ -1239,6 +1240,28 @@ async function run() {
     dialog.close();
     assert(!document.querySelector('.sheet--jump'));
     equal(lane.parent_id, parent.id);
+  });
+  await test('搜索页先列最近打开（含子事线并带主事项名），其他在办事项不含已完结', async () => {
+    const parent = await repo.createThread({ title: '中期音乐会' });
+    const lane = await repo.createThread({ title: '道具与卡片', parent_id: parent.id });
+    const other = await repo.createThread({ title: '整理论文' });
+    const done = await repo.createThread({ title: '已结束的事' }); await repo.updateThread(done.id, { status: 'done' });
+    const saved = localStorage.getItem('shixian:recent-threads');
+    localStorage.setItem('shixian:recent-threads', JSON.stringify([lane.id, 99999]));
+    try {
+      mount(await searchPage());
+      equal([...document.querySelectorAll('.section__title')].map((node) => node.textContent), ['最近打开', '其他在办的事']);
+      const [recent, rest] = document.querySelectorAll('.section');
+      equal([...recent.querySelectorAll('.thread__title')].map((node) => node.textContent.replace(/\s/g, '')), ['中期音乐会›道具与卡片']);
+      const others = [...rest.querySelectorAll('.thread__title')].map((node) => node.textContent);
+      assert(others.includes('整理论文') && others.includes('中期音乐会'), others.join('、'));
+      assert(!others.includes('已结束的事'), '已完结的事不应占在办列表');
+      type(document.querySelector('input[type="search"]'), '道具');
+      assert([...document.querySelectorAll('.thread__title')].some((node) => node.textContent.replace(/\s/g, '') === '中期音乐会›道具与卡片'));
+      equal(other.status, 'active');
+    } finally {
+      if (saved === null) localStorage.removeItem('shixian:recent-threads'); else localStorage.setItem('shixian:recent-threads', saved);
+    }
   });
   closeSheets();
   const failed = results.filter((r) => !r.pass);

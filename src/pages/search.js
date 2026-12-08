@@ -6,6 +6,7 @@ import { emptyState } from '../ui.js';
 import { relative, truncate } from '../format.js';
 import * as repo from '../repo.js';
 import { topbar, bindStickyTopbar } from '../components/topbar.js';
+import { recentThreadIds } from '../components/quick-jump.js';
 
 export async function render({ query = new URLSearchParams() } = {}) {
   const page = el('div');
@@ -44,15 +45,22 @@ export async function render({ query = new URLSearchParams() } = {}) {
     results.replaceChildren();
 
     if (!q) {
-      const threads = repo.listThreads({ includeDone: true }).sort((a, b) => b.last_activity_at.localeCompare(a.last_activity_at)).slice(0, 8);
-      if (!threads.length) {
+      const all = repo.listThreads({ includeDone: true });
+      if (!all.length) {
         results.appendChild(emptyState({
           title: '还没有事线',
           hint: '回首页建一条，之后就能在这儿搜。',
         }));
         return;
       }
-      results.appendChild(section('最近的事', [threadList(threads)]));
+      // 手机上没有快捷键，切换主要靠这里：先给刚离开的几件事（含子事线），再给最近有进展的在办事项。
+      const recent = recentThreadIds().map((id) => repo.getThread(id)).filter(Boolean).slice(0, 5);
+      const seen = new Set(recent.map((t) => t.id));
+      const active = all.filter((t) => t.status !== 'done' && !seen.has(t.id))
+        .sort((a, b) => b.last_activity_at.localeCompare(a.last_activity_at)).slice(0, 8);
+      if (recent.length) results.appendChild(section('最近打开', [threadList(recent)]));
+      if (active.length) results.appendChild(section(recent.length ? '其他在办的事' : '最近的事', [threadList(active)]));
+      if (!recent.length && !active.length) results.appendChild(section('最近的事', [threadList(all.slice(0, 8))]));
       return;
     }
 
@@ -116,7 +124,13 @@ export async function render({ query = new URLSearchParams() } = {}) {
     const latest = t.last_entry;
     const related = q && t.counterpart?.toLowerCase().includes(q.toLowerCase());
     return el('button', { class: 'thread search-result', dataset: { status: t.status, navKey: `thread:${t.id}` }, onClick: (event) => open(`/thread/${t.id}`, event) }, [
-      el('div', { class: 'thread__top' }, [el('span', { class: 'thread__title' }, highlight(t.title, q)), t.status === 'done' ? el('span', {class: 'tag', text: '已完结'}) : null]),
+      el('div', { class: 'thread__top' }, [
+        el('span', { class: 'thread__title' }, [
+          parentTitle(t) ? el('span', { class: 'thread__parent' }, [...highlight(parentTitle(t), q), el('span', { class: 'thread__sep', text: ' › ' })]) : null,
+          ...highlight(t.title, q),
+        ]),
+        t.status === 'done' ? el('span', {class: 'tag', text: '已完结'}) : null,
+      ]),
       related ? el('div', { class: 'tiny muted search-hit__file' }, ['相关人 · ', ...highlight(t.counterpart, q)]) : null,
       el('div', { class: 'thread__sub' }, [
         showPreview ? el('span', { class: 'thread__last', text: latest ? truncate(repo.entryPreview(latest), 60) : '还没有记录' }) : null,
@@ -141,6 +155,9 @@ export async function render({ query = new URLSearchParams() } = {}) {
 
   return page;
 }
+
+/** 子事线前面带上主事项名，免得认错是哪件事的。 */
+function parentTitle(t) { return t.parent_id ? repo.getThread(t.parent_id)?.title || '' : ''; }
 
 function returnNote() { return el('span', { class: 'search-return-note', text: '刚查看' }); }
 

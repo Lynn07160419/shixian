@@ -83,7 +83,29 @@ export async function render({ query = new URLSearchParams() } = {}) {
       if (todo?.thread_id === null) quickTodos.querySelector(`[data-todo-id="${todo.id}"]`)?.classList.add('is-located');
     },
   });
-  page.append(topbar({ title: '事线', subtitle: greeting(), actions: [nav.node] }), hero, composer, quickTodos, body);
+  // 手机上往下翻列表后，输入框就离开了屏幕：拇指够不到顶部，记一笔要先翻回去。
+  // 这时在右下角露出「记一笔」，一按就回到输入框并弹出键盘；输入框在屏幕上时它自动藏起。
+  const capture = el('button', {
+    class: 'capture-fab', type: 'button', 'aria-hidden': 'true', tabIndex: -1,
+    onClick: () => {
+      const box = composer.querySelector('textarea');
+      if (!box) return;
+      box.focus({ preventScroll: true }); // 在点按里同步聚焦，手机才会弹出键盘
+      const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      composer.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' });
+    },
+  }, [el('span', { class: 'capture-fab__icon', html: icon.plus, 'aria-hidden': 'true' }), '记一笔']);
+  if (typeof IntersectionObserver === 'function') {
+    const watch = new IntersectionObserver(([entry]) => {
+      if (!page.isConnected) { watch.disconnect(); return; }
+      const shown = !entry.isIntersecting;
+      capture.classList.toggle('is-shown', shown);
+      capture.setAttribute('aria-hidden', String(!shown));
+      capture.tabIndex = shown ? 0 : -1;
+    });
+    requestAnimationFrame(() => { if (page.isConnected) watch.observe(composer); });
+  }
+  page.append(topbar({ title: '事线', subtitle: greeting(), actions: [nav.node] }), hero, composer, quickTodos, body, capture);
   bindStickyTopbar(page);
 
   function exitSelection() {
