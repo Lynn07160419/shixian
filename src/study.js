@@ -40,7 +40,7 @@ export class ScheduleConflict extends Error {
     this.code = 'schedule_conflict';
     this.outcome = {
       ok: false, retryable: true, code: this.code, error: this.message, date: draft.date,
-      busy_times: result.events.map(({ date, title, start_time, end_time }) => ({ date, title, start_time, end_time })),
+      busy_times: result.events.filter(event => !event.cancelled).map(({ date, title, start_time, end_time }) => ({ date, title, start_time, end_time })),
       conflicts: result.conflicts.map(({ index, error }) => ({ index, error })),
       instruction: '默认保留课表，只重排空闲时段。只有用户明确要求在占用期间穿插任务、覆盖时段或保留既有重叠安排时，才带 overlap_reason 原因重新调用 propose_schedule，由用户确认；不能擅自改删课表。',
     };

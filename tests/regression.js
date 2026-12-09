@@ -12,7 +12,7 @@ import { render as settings } from '../src/pages/settings.js';
 import { start } from '../src/router.js';
 import { executeAssistantTool } from '../src/assistant-actions.js';
 import { render as schedules } from '../src/pages/schedules.js';
-import { scheduleDraftPreview } from '../src/components/schedule.js';
+import { scheduleDraftPreview, scheduleTable, markScheduleNow } from '../src/components/schedule.js';
 import { openQuickJump } from '../src/components/quick-jump.js';
 import { render as searchPage } from '../src/pages/search.js';
 import { pickThreads } from '../src/components/thread-picker.js';
@@ -91,6 +91,39 @@ async function run() {
     equal(repo.listSchedules().length, 0);
     equal(repo.entriesOfThread(owner.id)[0].content, '保留的进展');
     equal(repo.todosOfThread(owner.id)[0].done, true);
+  });
+  await test('安排表一条任务一个勾选框：专注节奏挂在任务下，停课的课划掉且不占用，现在那一段会标出来', async () => {
+    const owner = await thread('样例事项');
+    const schedule = { date: '2025-02-02', title: '安排', items: [
+      { time: '13:20–15:10', text: '定选题与内容', thread_id: owner.id, done: false, focus: { work_minutes: 90, session_minutes: 45, break_minutes: 10 } },
+      { time: '15:10–16:00', text: '写 PPT', done: false },
+    ] };
+    const changes = [];
+    const table = scheduleTable(schedule, { interactive: true, onChange: (index, done) => changes.push([index, done]), events: [
+      { date: schedule.date, title: '样例课程（停课）', start_time: '15:10', end_time: '18:00', building: '样例楼', room: '101', cancelled: true }] });
+    mount(table);
+    const rows = [...table.querySelectorAll('tbody tr')];
+    equal(rows.map(row => row.cells[0].textContent), ['13:20–15:10', '15:10–18:00', '15:10–16:00']);
+    equal(table.querySelectorAll('.schedule-check').length, 2);
+    const task = rows[0];
+    equal([...task.querySelectorAll('.schedule-rhythm li')].map(li => li.textContent),
+      ['13:20–14:05专注 45 分钟', '14:05–14:15休息 10 分钟', '14:15–15:00专注 45 分钟', '15:00–15:10机动 10 分钟']);
+    equal([...task.querySelectorAll('a')].map(link => link.textContent), ['定选题与内容']);
+    task.querySelector('.schedule-check').click();
+    equal(changes, [[0, true]]);
+    equal(rows[1].dataset.cancelled, 'true');
+    equal(rows[1].querySelector('.schedule-task__title').textContent, '样例课程（样例楼 101）');
+    equal(rows[1].querySelector('.schedule-tag').textContent, '停课');
+    equal(rows[2].dataset.nested, 'false');
+    markScheduleNow(table, 14 * 60 + 10);
+    equal(rows.map(row => row.dataset.now), ['true', 'false', 'false']);
+    equal(task.querySelector('[aria-current="time"]').textContent, '14:05–14:15休息 10 分钟');
+    equal(rows[0].querySelector('.schedule-now').textContent, '现在');
+    markScheduleNow(table, 15 * 60 + 30);
+    equal(rows.map(row => row.dataset.now), ['false', 'false', 'true']);
+    equal(table.querySelectorAll('.schedule-now').length, 1);
+    markScheduleNow(table, null);
+    equal(table.querySelectorAll('.schedule-now, [aria-current]').length, 0);
   });
   await test('聊天操作校验参数和修订号，拒绝用过时资料覆盖刚保存的记录', async () => {
     const owner = await thread('测试事项');

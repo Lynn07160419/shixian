@@ -742,7 +742,7 @@
     "type": "function",
     "function": {
       "name": "get_timetable",
-      "description": "查询去哪儿自习的课程系列和实际占用时间。日期按北京时间，起止日期均包含，最多90天。未提供日期默认今天起14天；courses包含循环规则，events已应用单次改期和取消。query按名称地点查找，数据较多时按next_offset继续查询。",
+      "description": "查询去哪儿自习的课程系列和实际占用时间。日期按北京时间，起止日期均包含，最多90天。未提供日期默认今天起14天；courses包含循环规则，events已应用单次改期和删除；cancelled=true表示这一次标了停课或取消，不算占用。query按名称地点查找，数据较多时按next_offset继续查询。",
       "parameters": {
         "type": "object",
         "properties": {

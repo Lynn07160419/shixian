@@ -12,7 +12,7 @@ from threading import Thread
 import unittest
 
 from server.study_gateway import Gateway, Handler as GatewayHandler
-from server.study_client import StudyClient, timetable_conflicts
+from server.study_client import StudyClient, is_cancelled, timetable_conflicts
 from server.sync_server import Handler, Store, COOKIE, digest_token, password_hash
 
 
@@ -28,6 +28,20 @@ class ConflictTests(unittest.TestCase):
         self.assertFalse(conflicts('08:00–09:00'))
         self.assertFalse(conflicts('10:00–11:00'))
         self.assertFalse(conflicts('09:30–10:30', '2030-02-05'))
+
+    def test_occurrences_marked_cancelled_free_their_time(self):
+        self.assertTrue(is_cancelled({'title': '样例课程（停课）'}))
+        self.assertTrue(is_cancelled({'title': '组会 (已取消)'}))
+        self.assertFalse(is_cancelled({'title': '取消选课说明会'}))
+        self.assertTrue(is_cancelled({'title': '样例课程 停课'}))
+        self.assertTrue(is_cancelled({'title': '停课：样例课程'}))
+        self.assertFalse(is_cancelled({'title': '停课通知会'}))
+        self.assertFalse(is_cancelled({'title': None}))
+        events = [{'date': '2030-02-04', 'start_time': '15:10', 'end_time': '18:00', 'title': '样例课程（停课）'},
+                  {'date': '2030-02-04', 'start_time': '18:40', 'end_time': '20:30', 'title': '人工智能'}]
+        plan = {'date': '2030-02-04', 'items': [{'time': '15:10–16:40'}, {'time': '19:00–19:30'}]}
+        self.assertEqual([row['index'] for row in timetable_conflicts(plan, events)], [1])
+        self.assertFalse(timetable_conflicts({'date': '2030-02-04', 'items': [{'time': '下午'}]}, events[:1]))
 
 
 @unittest.skipUnless(os.environ.get('SHIXIAN_STUDY_SCRIPTS'), 'Set SHIXIAN_STUDY_SCRIPTS to run real source API integration tests')

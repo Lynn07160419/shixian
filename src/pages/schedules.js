@@ -2,7 +2,7 @@ import { el } from '../dom.js';
 import { go, replaceRouteQuery, followLink } from '../router.js';
 import { topbar, bindStickyTopbar } from '../components/topbar.js';
 import { choiceMenu } from '../components/choice-menu.js';
-import { scheduleTable } from '../components/schedule.js';
+import { scheduleTable, markScheduleNow } from '../components/schedule.js';
 import { confirmDialog, toast } from '../ui.js';
 import { setChatDraft } from '../assistant.js';
 import * as repo from '../repo.js';
@@ -56,7 +56,13 @@ export async function render({ query = new URLSearchParams() } = {}) {
     ]), scheduleTable(schedule, { interactive: true, onChange: (index, done) => toggle(schedule, index, done) }),
     el('button', { class: 'btn btn--sm btn--danger schedule-delete', text: '删除这天的安排', onClick: remove }));
     if (schedule.overlap_approval) body.append(el('p', { class: 'small muted', text: `已按你的要求保留重叠安排：${schedule.overlap_reason}` }));
+    markNow();
     if (focusIndex !== null) body.querySelector(`[data-schedule-item="${focusIndex}"]`)?.focus({ preventScroll: true });
+  }
+  // 看今天的安排时，标出现在该做的那一行；每半分钟对一次表。
+  function markNow() {
+    const now = new Date();
+    markScheduleNow(body.querySelector('.schedule-table'), date === repo.todayYmd() ? now.getHours() * 60 + now.getMinutes() : null);
   }
   async function refreshTimetable(selected) {
     const ticket = ++calendarTicket;
@@ -77,6 +83,7 @@ export async function render({ query = new URLSearchParams() } = {}) {
       if (table) {
         if (previous) previous.replaceWith(table);
         else body.prepend(table);
+        markNow();
         const focus = item !== undefined ? table.querySelector(`[data-schedule-item="${item}"]`)
           : navKey ? [...table.querySelectorAll('[data-nav-key]')].find(node => node.dataset.navKey === navKey) : null;
         focus?.focus({ preventScroll: true });
@@ -115,6 +122,8 @@ export async function render({ query = new URLSearchParams() } = {}) {
     if (document.visibilityState !== 'hidden' && page.dataset.editing !== 'true') refreshTimetable(date);
   };
   window.addEventListener('focus', refreshOnReturn, { signal });
+  const clock = setInterval(markNow, 30000);
+  signal.addEventListener('abort', () => clearInterval(clock));
   window.addEventListener('pageshow', refreshOnReturn, { signal });
   document.addEventListener('visibilitychange', refreshOnReturn, { signal });
   paint();

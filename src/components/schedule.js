@@ -1,7 +1,7 @@
 import { el } from '../dom.js';
 import { followLink } from '../router.js';
 import * as repo from '../repo.js';
-import { validateSchedule, dailyScheduleRows } from '../schedule-data.js';
+import { validateSchedule, dailyScheduleRows, cancelledLabel } from '../schedule-data.js';
 import { ensureScheduleAvailable, checkSchedule } from '../study.js';
 
 const reviews = new Map();
@@ -10,6 +10,8 @@ export function rememberScheduleDraft(draft, availability) {
   reviews.set(draftKey(draft), availability);
   if (reviews.size > 10) reviews.delete(reviews.keys().next().value);
 }
+
+const RHYTHM = { focus: '专注', break: '休息', buffer: '机动' };
 
 export function scheduleTable(schedule, { interactive = false, onChange, events = [] } = {}) {
   const body = el('tbody');
@@ -20,23 +22,54 @@ export function scheduleTable(schedule, { interactive = false, onChange, events 
     const thread = !item.fixed && repo.getThread(todo?.thread_id || item.thread_id);
     const path = todo ? `${todo.thread_id ? `/thread/${todo.thread_id}/todos` : '/'}?todo=${todo.id}`
       : thread ? `/thread/${thread.id}` : null;
-    const label = item.text + (item.place ? `（${item.place}）` : '');
-    const text = path ? el('a', { text: label, href: `#${path}`, dataset: { navKey: `schedule:${schedule.id || schedule.date}:${index}` },
-      onClick: event => followLink(event, path) }) : el('span', { text: label });
+    const cancelled = item.cancelled ? cancelledLabel(item.text) : null;
+    const label = (cancelled ? cancelled.name : item.text) + (item.place ? `（${item.place}）` : '');
+    const title = path ? el('a', { class: 'schedule-task__title', text: label, href: `#${path}`,
+      dataset: { navKey: `schedule:${schedule.id || schedule.date}:${index}` }, onClick: event => followLink(event, path) })
+      : el('span', { class: 'schedule-task__title', text: label });
+    // 专注节奏是这一条任务内部的时间说明：小字列在任务名下面，不另成一行、不另带勾选框或链接。
+    const rhythm = item.segments ? el('ol', { class: 'schedule-rhythm', 'aria-label': '专注节奏' }, item.segments.map(segment =>
+      el('li', { dataset: { kind: segment.kind, start: String(segment.start), end: String(segment.end) } }, [
+        el('span', { class: 'schedule-rhythm__time', text: segment.time }),
+        el('span', { text: `${RHYTHM[segment.kind]} ${segment.minutes} 分钟` }),
+      ]))) : null;
+    const tag = cancelled ? el('span', { class: 'schedule-tag', text: cancelled.tag }) : null;
     const checkbox = interactive && item.checkable ? el('button', {
       class: 'schedule-check', type: 'button', role: 'checkbox', 'aria-checked': String(!!done),
       'aria-label': `${done ? '重新打开' : '完成'}「${item.text}」`,
       dataset: { scheduleItem: String(index) }, text: done ? '✓' : '',
       onClick: () => onChange(index, !done),
     }) : null;
-    body.appendChild(el('tr', { dataset: { done: String(!!done), fixed: String(!!item.fixed), nested: String(!!item.nested) } }, [
+    body.appendChild(el('tr', { dataset: { done: String(!!done), fixed: String(!!item.fixed), nested: String(!!item.nested),
+      cancelled: String(!!item.cancelled), start: String(item.start), end: String(item.end) } }, [
       el('td', { class: 'schedule-table__time', text: item.time || '待安排' }),
-      el('td', {}, [el('div', { class: 'schedule-table__item' }, [checkbox, text])]),
+      el('td', {}, [el('div', { class: 'schedule-table__item' }, [checkbox,
+        el('div', { class: 'schedule-task' }, [el('div', { class: 'schedule-task__head' }, [title, tag]), rhythm])])]),
     ]));
   }
   return el('table', { class: 'schedule-table' }, [
     el('thead', {}, [el('tr', {}, [el('th', { scope: 'col', text: '时间' }), el('th', { scope: 'col', text: '安排' })])]), body,
   ]);
+}
+
+/**
+ * 标出「现在」所在的那一行和那一段专注节奏。只看今天；停课的课不算。
+ * minute 是当天的第几分钟（0–1439）。
+ */
+export function markScheduleNow(table, minute) {
+  if (!table) return;
+  table.querySelectorAll('.schedule-now').forEach(node => node.remove());
+  const live = (node) => Number(node.dataset.start) <= minute && minute < Number(node.dataset.end);
+  for (const row of table.querySelectorAll('tbody tr')) {
+    const now = minute !== null && row.dataset.cancelled !== 'true' && live(row);
+    row.dataset.now = String(now);
+    if (now) row.cells[0].append(el('span', { class: 'schedule-now', text: '现在' }));
+    for (const segment of row.querySelectorAll('.schedule-rhythm li')) {
+      segment.dataset.now = String(now && live(segment));
+      if (segment.dataset.now === 'true') segment.setAttribute('aria-current', 'time');
+      else segment.removeAttribute('aria-current');
+    }
+  }
 }
 
 /** A persistent inline plan: reading or continuing the chat never cancels it. */

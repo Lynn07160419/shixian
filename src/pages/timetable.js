@@ -4,6 +4,7 @@ import { readTimetable } from '../study.js';
 import { todayYmd } from '../repo.js';
 import { setChatDraft } from '../assistant.js';
 import { go, replaceRouteQuery } from '../router.js';
+import { cancelledLabel } from '../schedule-data.js';
 
 let controller = null;
 export function destroy() { controller?.abort(); controller = null; }
@@ -40,7 +41,10 @@ export async function render({ query = new URLSearchParams() } = {}) {
       } else if (!result.events.length) {
         body.append(el('p', { class: 'overview-empty', text: '这天没有课程或已录入的有事时间。' }));
       } else {
-        body.append(el('p', { class: 'small muted', text: '这些时段已占用，安排其他任务时会避开。' }), busyTimes(result.events));
+        const freed = result.events.some(event => event.cancelled);
+        body.append(el('p', { class: 'small muted', text: freed
+          ? '这些时段已占用，安排其他任务时会避开；标了停课的那一次不占用，可以安排别的事。'
+          : '这些时段已占用，安排其他任务时会避开。' }), busyTimes(result.events));
       }
     } catch (error) {
       if (signal.aborted || current !== ticket) return;
@@ -55,9 +59,14 @@ export async function render({ query = new URLSearchParams() } = {}) {
 }
 
 export function busyTimes(events) {
-  return el('div', { class: 'timetable-busy' }, events.map((event) => el('div', { class: 'timetable-event' }, [
-    el('span', { class: 'timetable-event__time', text: `${event.start_time}–${event.end_time}` }),
-    el('div', {}, [el('span', { text: event.title || '有事' }),
+  return el('div', { class: 'timetable-busy' }, events.map((event) => {
+    const cancelled = event.cancelled ? cancelledLabel(event.title) : null;
+    return el('div', { class: 'timetable-event', dataset: { cancelled: String(!!cancelled) } }, [
+      el('span', { class: 'timetable-event__time', text: `${event.start_time}–${event.end_time}` }),
+      el('div', {}, [el('div', { class: 'schedule-task__head' }, [
+        el('span', { class: 'timetable-event__title', text: cancelled ? cancelled.name : event.title || '有事' }),
+        cancelled ? el('span', { class: 'schedule-tag', text: `${cancelled.tag}，不占用` }) : null]),
       event.place ? el('p', { class: 'small muted', text: [event.place, event.room].filter(Boolean).join(' · ') }) : null]),
-  ])));
+    ]);
+  }));
 }

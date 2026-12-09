@@ -35,8 +35,16 @@ def study_cookie(headers):
     return ''
 
 
+# 课表里给某一次标了「停课」或「（取消）」：照常显示，但这段时间不算占用，可以安排别的事。
+CANCELLED_MARK = re.compile(r'[（(【\[]\s*(?:停课|已?取消)\s*[）)】\]]|停课\s*$|^\s*停课\s*[:：｜|—-]')
+
+
+def is_cancelled(event):
+    return bool(CANCELLED_MARK.search(event.get('title') or ''))
+
+
 def timetable_conflicts(schedule, events):
-    busy = [event for event in events if event['date'] == schedule['date']]
+    busy = [event for event in events if event['date'] == schedule['date'] and not is_cancelled(event)]
     conflicts = []
     for index, item in enumerate(schedule['items']):
         time = item.get('time', '').strip()
@@ -96,7 +104,8 @@ class StudyClient:
         except (ValueError, TypeError):
             raise StudyError(400, '请填写有效日期，每次最多查询连续 90 天。') from None
         value = self.api('GET', '/api/me/calendar?' + urlencode({'start': start, 'end': end}), cookie)['body']
-        return {'connected': True, 'start': start, 'end': end, 'events': value['events'],
+        events = [{**event, 'cancelled': is_cancelled(event)} for event in value['events']]
+        return {'connected': True, 'start': start, 'end': end, 'events': events,
                 'courses': value['courses'], 'revision': value['user']['revision']}
 
     def classrooms(self, cookie, query):

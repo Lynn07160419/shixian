@@ -126,8 +126,12 @@ await test('后续修改更新同一张表，不重复堆叠旧草案', 'edit', 
 await test('60分钟净学习与两次5分钟休息由程序精确拆分', 'focus', async () => {
   await sendChat('值班时净学60分钟，每25分钟休5分钟'); await wait(() => !!card());
   const rows = [...card().querySelectorAll('tbody tr')];
-  assert(rows.filter(row => row.textContent.includes('刷词')).length === 3);
-  assert(rows.filter(row => row.textContent.includes('休息')).length === 2);
+  // 一条任务一行：分段是任务名下的节奏小字，不另起行、不另成链接。
+  const task = rows.filter(row => row.textContent.includes('刷词'));
+  assert(task.length === 1);
+  const rhythm = [...task[0].querySelectorAll('.schedule-rhythm li')];
+  assert(rhythm.map(row => row.dataset.kind).join() === 'focus,break,focus,break,focus');
+  assert(rhythm.filter(row => row.textContent.includes('休息 5 分钟')).length === 2 && !task[0].querySelector('.schedule-rhythm a'));
   assert(card().textContent.includes('14:00–14:10') && !card().textContent.includes('14:30–14:40'));
   assert(rows.filter(row => row.dataset.fixed === 'true').length === 2);
 });

@@ -92,29 +92,32 @@ export function prepareScheduleDraft(draft) {
   return { ...value, items: value.items.map(({ done, ...item }) => item) };
 }
 
-/** Source calendar occurrences are display rows; they are never copied into personal tasks. */
+/**
+ * Source calendar occurrences are display rows; they are never copied into personal tasks.
+ * 一条安排 = 一行 = 一个勾选框。带专注节奏的任务把「专注 / 休息 / 机动」分段挂在这一行下面，
+ * 分段只是时间说明，不另起可勾选或可点击的行。标了停课的课照常列出，但不算占用。
+ */
 export function dailyScheduleRows(schedule, events = []) {
   const fixed = events.filter(event => event.date === schedule.date).map(event => ({
-    time: `${event.start_time}–${event.end_time}`, text: event.title || '有事', fixed: true,
+    time: `${event.start_time}–${event.end_time}`, text: event.title || '有事', fixed: true, cancelled: !!event.cancelled,
     place: [event.building, event.room].filter(Boolean).join(' ') || event.place || '',
     start: minuteOfDay(event.start_time), end: minuteOfDay(event.end_time),
   }));
-  const rows = [];
-  for (const [index, item] of schedule.items.entries()) {
-    const segments = focusSegments(item);
-    if (segments) {
-      let first = true;
-      for (const segment of segments) {
-        rows.push({ ...item, ...segment, time: `${timeOfDay(segment.start)}–${timeOfDay(segment.end)}`, index,
-          text: segment.kind === 'focus' ? item.text : segment.kind === 'break' ? '休息' : '机动时间',
-          checkable: first && segment.kind === 'focus', nested: fixed.some(row => row.start <= segment.start && row.end >= segment.end) });
-        if (segment.kind === 'focus') first = false;
-      }
-    } else {
-      const range = timeRange(item.time);
-      rows.push({ ...item, index, start: range?.[0] ?? 1441, end: range?.[1] ?? 1441, checkable: true,
-        nested: !!range && fixed.some(row => row.start <= range[0] && row.end >= range[1]) });
-    }
-  }
+  const busy = fixed.filter(row => !row.cancelled);
+  const within = range => !!range && busy.some(row => row.start <= range[0] && row.end >= range[1]);
+  const rows = schedule.items.map((item, index) => {
+    const range = timeRange(item.time);
+    const segments = focusSegments(item)?.map(segment => ({ ...segment,
+      time: `${timeOfDay(segment.start)}–${timeOfDay(segment.end)}`, minutes: segment.end - segment.start }));
+    return { ...item, index, segments, start: range?.[0] ?? 1441, end: range?.[1] ?? 1441, checkable: true, nested: within(range) };
+  });
   return [...fixed, ...rows].sort((a, b) => a.start - b.start || Number(!!b.fixed) - Number(!!a.fixed));
+}
+
+/** 课表标题里的「（停课）」改成单独的标记，划掉的只剩课程名。 */
+export function cancelledLabel(title) {
+  const text = String(title || '');
+  const name = text.replace(/\s*[（(【[]\s*(?:已?取消|停课)\s*[）)】\]]\s*/g, ' ')
+    .replace(/^\s*停课\s*[:：｜|—-]\s*|\s*停课\s*$/g, '').trim() || text;
+  return { name, tag: /停课/.test(text) ? '停课' : '已取消' };
 }

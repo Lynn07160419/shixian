@@ -432,7 +432,24 @@ button.work-todo__text:hover > span:first-child, button.todo__text:hover { text-
 .schedule-table a:hover { text-decoration: underline; text-underline-offset: .2em; }
 .schedule-overlap { margin-top: 16px; color: var(--ink-2); line-height: 1.7; overflow-wrap: anywhere; }
 .schedule-overlap p + p { margin-top: 6px; }
-.schedule-table tr[data-done="true"] .schedule-table__item > :last-child { color: var(--ink-3); text-decoration: line-through; }
+/* 一条安排一行：勾选框 + 任务名；专注节奏是任务名下面的小字时间表，不是另外的任务。 */
+.schedule-task { flex: 1; min-width: 0; }
+.schedule-task__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.schedule-rhythm { display: grid; gap: 3px; margin: 8px 0 0; padding: 0; list-style: none; color: var(--ink-3); font-size: 13px; line-height: 1.5; }
+.schedule-rhythm li { display: flex; gap: 12px; }
+.schedule-rhythm li[data-kind="focus"] { color: var(--ink-2); }
+.schedule-rhythm__time { flex: none; min-width: 6.6em; font-variant-numeric: tabular-nums; }
+.schedule-table tr[data-done="true"] .schedule-task__title { color: var(--ink-3); text-decoration: line-through; }
+.schedule-table tr[data-done="true"] .schedule-rhythm li { color: var(--ink-3); }
+/* 标了停课的课：照常列出、划掉课程名，提醒这段时间空出来了。 */
+.schedule-tag { flex: none; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 3px; color: var(--ink-2); font-size: 12px; line-height: 18px; white-space: nowrap; }
+.schedule-table tr[data-cancelled="true"] td, .timetable-event[data-cancelled="true"] .timetable-event__time { color: var(--ink-3); }
+.schedule-table tr[data-cancelled="true"] .schedule-task__title,
+.timetable-event[data-cancelled="true"] .timetable-event__title { color: var(--ink-3); text-decoration: line-through; text-decoration-thickness: 1px; }
+/* 今天的安排：标出现在该做的那一行和那一段。 */
+.schedule-now { display: block; margin-top: 2px; color: var(--accent-ink); font-size: 12px; font-weight: 700; }
+.schedule-table tr[data-now="true"] .schedule-table__time { color: var(--accent-ink); }
+.schedule-table tr[data-done="false"] .schedule-rhythm li[data-now="true"] { color: var(--accent-ink); font-weight: 700; }
 .schedule-check { position: relative; flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin-top: 3px; border: 1px solid var(--line-strong); border-radius: 3px; font-size: 13px; line-height: 1; }
 .schedule-check::after { content: ''; position: absolute; inset: -10px; }
 .schedule-check[aria-checked="true"] { border-color: var(--accent); background: var(--accent); color: var(--surface); }
