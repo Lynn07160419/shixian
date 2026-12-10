@@ -436,9 +436,12 @@ button.work-todo__text:hover > span:first-child, button.todo__text:hover { text-
 .schedule-task { flex: 1; min-width: 0; }
 .schedule-task__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .schedule-rhythm { display: grid; gap: 3px; margin: 8px 0 0; padding: 0; list-style: none; color: var(--ink-3); font-size: 13px; line-height: 1.5; }
-.schedule-rhythm li { display: flex; gap: 12px; }
+/* 窄屏放不下一行时，整段说明换到时间下面，不在「分钟」中间断开。 */
+.schedule-rhythm li { display: flex; flex-wrap: wrap; gap: 0 12px; }
 .schedule-rhythm li[data-kind="focus"] { color: var(--ink-2); }
+.schedule-rhythm li > span { white-space: nowrap; }
 .schedule-rhythm__time { flex: none; min-width: 6.6em; font-variant-numeric: tabular-nums; }
+@media (max-width: 360px) { .schedule-rhythm { gap: 8px; } }
 .schedule-table tr[data-done="true"] .schedule-task__title { color: var(--ink-3); text-decoration: line-through; }
 .schedule-table tr[data-done="true"] .schedule-rhythm li { color: var(--ink-3); }
 /* 标了停课的课：照常列出、划掉课程名，提醒这段时间空出来了。 */
