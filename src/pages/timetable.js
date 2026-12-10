@@ -4,7 +4,7 @@ import { readTimetable } from '../study.js';
 import { todayYmd } from '../repo.js';
 import { setChatDraft } from '../assistant.js';
 import { go, replaceRouteQuery } from '../router.js';
-import { cancelledLabel } from '../schedule-data.js';
+import { cancelledLabel, eventPlace } from '../schedule-data.js';
 
 let controller = null;
 export function destroy() { controller?.abort(); controller = null; }
@@ -66,7 +66,7 @@ export function busyTimes(events) {
       el('div', {}, [el('div', { class: 'schedule-task__head' }, [
         el('span', { class: 'timetable-event__title', text: cancelled ? cancelled.name : event.title || '有事' }),
         cancelled ? el('span', { class: 'schedule-tag', text: `${cancelled.tag}，不占用` }) : null]),
-      event.place ? el('p', { class: 'small muted', text: [event.place, event.room].filter(Boolean).join(' · ') }) : null]),
+      eventPlace(event) ? el('p', { class: 'small muted', text: eventPlace(event) }) : null]),
     ]);
   }));
 }

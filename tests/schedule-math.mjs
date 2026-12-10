@@ -52,3 +52,10 @@ test('只展示已有课程的全天表可以没有自主任务',()=>{
 test('自主任务之间不能靠允许与值班重叠来互相挤占时间',()=>{
   assert.throws(()=>prepareScheduleDraft({...plan,overlap_reason:'值班时学习',items:[item,{time:'13:30–14:00',text:'午饭'}]}),error=>error.code==='schedule_plan');
 });
+test('课表地点「待定」只是占位，安排表不显示；真实地点照常显示',()=>{
+  const rows=dailyScheduleRows({...plan,items:[]},[
+    {date:plan.date,title:'面试',start_time:'14:30',end_time:'16:00',place:'待定'},
+    {date:plan.date,title:'慈善',start_time:'10:10',end_time:'12:00',building:'地学',room:'206',place:'地学'},
+    {date:plan.date,title:'讲座',start_time:'19:00',end_time:'20:00',place:'线上'}]);
+  assert.deepEqual(rows.map(row=>[row.text,row.place]),[['慈善','地学 206'],['面试',''],['讲座','线上']]);
+});

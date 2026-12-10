@@ -100,7 +100,7 @@ export function prepareScheduleDraft(draft) {
 export function dailyScheduleRows(schedule, events = []) {
   const fixed = events.filter(event => event.date === schedule.date).map(event => ({
     time: `${event.start_time}–${event.end_time}`, text: event.title || '有事', fixed: true, cancelled: !!event.cancelled,
-    place: [event.building, event.room].filter(Boolean).join(' ') || event.place || '',
+    place: eventPlace(event),
     start: minuteOfDay(event.start_time), end: minuteOfDay(event.end_time),
   }));
   const busy = fixed.filter(row => !row.cancelled);
@@ -112,6 +112,15 @@ export function dailyScheduleRows(schedule, events = []) {
     return { ...item, index, segments, start: range?.[0] ?? 1441, end: range?.[1] ?? 1441, checkable: true, nested: within(range) };
   });
   return [...fixed, ...rows].sort((a, b) => a.start - b.start || Number(!!b.fixed) - Number(!!a.fixed));
+}
+
+/**
+ * 课表地点。没填地点时课表里存的是占位的「待定」：它不是真实地点，安排表里不显示，
+ * 免得看起来像「这件事还没定」。
+ */
+export function eventPlace(event) {
+  const known = (value) => (value && String(value).trim() !== '待定' ? String(value).trim() : '');
+  return [known(event.building) || known(event.place), known(event.room)].filter(Boolean).join(' ');
 }
 
 /** 课表标题里的「（停课）」改成单独的标记，划掉的只剩课程名。 */

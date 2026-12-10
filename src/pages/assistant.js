@@ -81,7 +81,7 @@ export async function render() {
   const reset = el('button', { class: 'btn btn--sm', text: '新对话', onClick: () => { newChat(); input.value = ''; fit(); } });
   page.append(topbar({ back: true, title: '事线对话', actions: [reset] }), welcome, unavailable, log, activity, error, dock);
   let scheduled = false;
-  let planKey = null, planView = null;
+  let planViews = new Map();
   disconnect = watchChat(() => {
     if (scheduled) return;
     scheduled = true;
@@ -114,13 +114,31 @@ export async function render() {
     errorText.textContent = chat.error;
     retry.hidden = chat.busy || !chat.config?.configured;
     log.replaceChildren();
-    let latestPlan = null;
+    // 每个日期只显示最新的一张草案，放在产生它的那一轮对话里。不同日期各留各的：
+    // 先排今天、再排明天时，今天那张还没保存也不会被明天那张挤掉。
+    const readTool = (message) => { try { return JSON.parse(message.content); } catch { return null; } };
+    const latestCall = new Map();
+    for (const message of chat.messages) {
+      const result = message.role === 'tool' ? readTool(message) : null;
+      if (result?.proposed && result.draft && !result.retryable) latestCall.set(result.draft.date, message.tool_call_id);
+    }
+    const views = new Map();
     for (const message of chat.messages) {
       if (message.role === 'tool') {
-        let result;
-        try { result = JSON.parse(message.content); } catch { continue; }
-        if (result.retryable) continue;
-        if (result.proposed && result.draft) { latestPlan = { result, callId: message.tool_call_id }; continue; }
+        const result = readTool(message);
+        if (!result || result.retryable) continue;
+        if (result.proposed && result.draft) {
+          if (latestCall.get(result.draft.date) !== message.tool_call_id) continue;
+          const key = message.tool_call_id + JSON.stringify(result.draft);
+          const callId = message.tool_call_id;
+          const view = planViews.get(key) || scheduleDraftPreview(result.draft, {
+            saved: !!result.saved, onSaved: schedule => markScheduleSaved(callId, schedule),
+          });
+          view.setBusy(chat.busy);
+          views.set(key, view);
+          log.appendChild(view.node);
+          continue;
+        }
         if (!result.summary && !result.error) continue;
         const row = el('div', { class: 'assistant-result', dataset: { result: result.ok ? 'success' : result.cancelled ? 'cancelled' : 'error' } });
         row.appendChild(result.ok && result.path
@@ -133,17 +151,7 @@ export async function render() {
       }
     }
     if (chat.partial) log.appendChild(el('article', { class: 'assistant-message assistant-message--assistant' }, [richText(assistantText(chat.partial, { partial: true }))]));
-    if (latestPlan) {
-      const key = latestPlan.callId + JSON.stringify(latestPlan.result.draft);
-      if (planKey !== key) {
-        planKey = key;
-        planView = scheduleDraftPreview(latestPlan.result.draft, {
-          saved: !!latestPlan.result.saved, onSaved: schedule => markScheduleSaved(latestPlan.callId, schedule),
-        });
-      }
-      planView.setBusy(chat.busy);
-      log.appendChild(planView.node);
-    } else { planKey = null; planView = null; }
+    planViews = views;
     if (input.value !== chat.draft) input.value = chat.draft;
     sync();
     fit();

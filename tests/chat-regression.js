@@ -11,7 +11,7 @@ const wait = async check => { for (let i = 0; i < 200; i++) { if (check()) retur
 const results = [], date = '2030-02-04';
 const events = [{ date, title: '测试课程', start_time: '10:10', end_time: '12:00' }, { date, title: '测试值班', start_time: '13:00', end_time: '14:50' }];
 const snapshot = { app: 'shixian', version: 2, threads: [], entries: [], links: [], todos: [], attachments: [], schedules: [], sequences: {} };
-let revision = 0, mode = '', posts = [], checks = 0, writes = 0;
+let revision = 0, mode = '', posts = [], checks = 0, writes = 0, deletes = [];
 const plan = (time = '12:00–13:00', text = '测试任务') => ({ date, title: '全天安排', items: [{ time, text }] });
 const focusPlan = end => ({ ...plan('13:00–' + end, '刷词'), overlap_reason: '用户要求值班期间刷词',
   items: [{ time: '13:00–' + end, text: '刷词', focus: { work_minutes: 60, session_minutes: 25, break_minutes: 5 } }] });
@@ -74,6 +74,19 @@ window.fetch = async (resource, options = {}) => {
       const turn = body.messages.filter(row => row.role === 'user').length;
       return proposed(plan(turn === 1 ? '12:00–13:00' : '12:15–13:00', turn === 1 ? '旧任务' : '新任务'));
     }
+    if (mode === 'two-days' && body.messages.at(-1).role === 'user') {
+      const turn = body.messages.filter(row => row.role === 'user').length;
+      if (turn === 1) return proposed(plan());
+      if (turn === 2) return proposed({ date: '2030-02-05', title: '明天', items: [{ time: '09:00–10:00', text: '明天任务' }] });
+      return proposed(plan('12:15–13:00', '改过的今天任务'));
+    }
+    if (mode === 'delete-one') {
+      if (body.messages.at(-1).role !== 'user') return reply({ content: '好的。' });
+      const turn = body.messages.filter(row => row.role === 'user').length;
+      const original_date = [null, '2030-02-05', date][turn - 1];
+      return reply({ content: '', tool_calls: [{ id: 'delete-' + turn, type: 'function', function: {
+        name: 'delete_course', arguments: JSON.stringify({ id: 'c'.repeat(32), version: 1, scope: 'one', original_date }) } }] });
+    }
     if (['focus', 'overlap-save', 'overlap-race'].includes(mode) && index === 1) return proposed(focusPlan('14:10'));
     if (['inline', 'save'].includes(mode) && index === 1) return proposed(plan());
     return reply({ content: '已更新这张表。' });
@@ -89,6 +102,15 @@ window.fetch = async (resource, options = {}) => {
       conflicts: conflict ? [{ index: 0, error: '时间冲突', events: [busy[overlapping ? 1 : 0]] }] : [],
       overlap_approval: overlapping && draft.overlap_reason ? (changed ? 'b' : 'a').repeat(64) : null });
   }
+  if (path.endsWith('/study/calendar')) {
+    const course = { id: 'c'.repeat(32), version: 1, title: '测试课程', start_date: date, start_time: '10:10', end_time: '12:00', place: '待定', recurrence: { freq: 'weekly', weekdays: [0] } };
+    return Response.json({ connected: true, courses: [course], revision: 1,
+      events: [{ id: course.id, version: 1, date, original_date: date, title: '测试课程', start_time: '10:10', end_time: '12:00', place: '待定' }] });
+  }
+  if (path.includes('/study/courses/') && method === 'DELETE') {
+    deletes.push(JSON.parse(options.body));
+    return Response.json({ ok: true });
+  }
   if (path.endsWith('/study/classrooms')) {
     const args = JSON.parse(options.body);
     assert(args.start_time === '14:50' && args.end_time === '15:10' && args.min_seats === 30 && args.buildings[0] === '二教');
@@ -101,7 +123,7 @@ window.fetch = async (resource, options = {}) => {
 async function test(name, scenario, run) {
   const line = document.createElement('li'); document.getElementById('results').append(line);
   try {
-    destroy(); closeSheets(); newChat(); mode = scenario; posts = []; checks = 0; writes = 0; snapshot.schedules = []; revision++;
+    destroy(); closeSheets(); newChat(); mode = scenario; posts = []; checks = 0; writes = 0; deletes = []; snapshot.schedules = []; revision++;
     await repo.load(); document.getElementById('app').replaceChildren(await render());
     await wait(() => chat.config?.configured);
     await run();
@@ -199,6 +221,36 @@ await test('安排格式不对时交回模型改正，不停在「格式不正�
   await sendChat('排一下下午'); await wait(() => !!card());
   assert(!chat.error, chat.error); assert(posts.length === 3, '应为：错误一次、改正一次、最后答复');
   assert(!document.querySelector('#app').textContent.includes('格式不正确'), '界面仍显示内部格式错误');
+});
+await test('先排今天再排明天：两天的草案各留一张，今天那张没保存也还在', 'two-days', async () => {
+  await sendChat('排今天'); await wait(() => !!card());
+  await sendChat('再排明天'); await wait(() => document.querySelectorAll('.schedule-draft').length === 2);
+  let cards = [...document.querySelectorAll('.schedule-draft')];
+  assert(cards[0].textContent.includes('2030-02-04') && cards[0].textContent.includes('测试任务'), '今天的草案不见了');
+  assert(cards[1].textContent.includes('2030-02-05') && cards[1].textContent.includes('明天任务'));
+  await wait(() => !cards[0].querySelector('button').disabled);
+  assert(cards[0].dataset.saved === 'false', '今天的草案应仍可保存');
+  await sendChat('今天改一下'); await wait(() => document.querySelector('.schedule-draft:last-of-type')?.textContent.includes('改过的今天任务'));
+  cards = [...document.querySelectorAll('.schedule-draft')];
+  assert(cards.length === 2 && cards[0].textContent.includes('2030-02-05') && cards[1].textContent.includes('改过的今天任务')
+    && !document.querySelector('#app').textContent.includes('测试任务'), '同一天的旧草案应被新草案替换，并移到最新一轮');
+});
+await test('删某一次课：没写日期或那天没有这次就不删，删前写明日期和时段', 'delete-one', async () => {
+  await sendChat('明天不用上测试课程了');
+  assert(posts.length === 2 && posts[1].final_only, '拦下后应让模型直接答复');
+  assert(JSON.parse(posts[1].messages.at(-1).content).error.includes('original_date'), '没写日期也没有拦下');
+  await sendChat('是 2 月 5 日那次');
+  assert(JSON.parse(posts[3].messages.at(-1).content).error.includes('没有这一次'), '那天没有这次课却没有拦下');
+  assert(!deletes.length, '拦下的删除仍发出了请求');
+  const third = sendChat('是 2 月 4 日那次');
+  await wait(() => document.querySelector('.sheet'));
+  const dialog = document.querySelector('.sheet');
+  assert(dialog.textContent.includes('2月4日（周一）10:10–12:00 这一次'), '确认框没写明日期和时段：' + dialog.textContent);
+  [...dialog.querySelectorAll('button')].find(button => button.textContent === '删除').click();
+  await third;
+  assert(deletes.length === 1 && deletes[0].original_date === date && deletes[0].scope === 'one');
+  const done = () => [...document.querySelectorAll('.assistant-result')].some(row => row.textContent.includes('已删除课表「测试课程」2月4日（周一）10:10–12:00 这一次'));
+  await wait(done);
 });
 destroy();
 const passed = results.filter(Boolean).length, summary = document.getElementById('summary');
