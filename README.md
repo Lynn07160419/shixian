@@ -192,7 +192,7 @@ node tools/test-server.mjs
 
 ## 发布
 
-在这台 Mac 的终端运行 `bash tools/deploy-sync.sh`。脚本先推送 GitHub（推送前核对仓库仍是私有），再替换服务器上 `/var/www/shixian-shared` 的静态文件：上传、逐个文件校验、备份旧版本后切换，最后比对公网实际拿到的文件。线上有、新版本里没有的文件会先列出来让你确认。
+在这台 Mac 的终端运行 `bash tools/deploy-sync.sh`。脚本先推送 GitHub：GitHub 上有本地没有的提交时先把本地提交接在后面，并检查要推的只有项目文件（仓库是公开的），再替换服务器上 `/var/www/shixian-shared` 的静态文件：上传、逐个文件校验、备份旧版本后切换，最后比对公网实际拿到的文件。线上有、新版本里没有的文件会先列出来让你确认。
 
 网页验收通过后，脚本逐个比对 `server/` 中同步服务自己用的文件（`sync_server.py`、`assistant_service.py`、`study_client.py`、`schedule_math.py`、`assistant-tools.json` 和 `skills/`）与线上 `/opt/shixian-sync`。有不同才更新：先用 SQLite 在线备份 `records.sqlite3` 并做完整性检查，备份要替换的旧程序，在线上目录的副本里试导入新程序，再逐个替换文件、只重启 `shixian-sync`，最后确认服务稳定运行、未登录访问同步接口仍返回 401。自习桥接服务的文件（`study_gateway.py`、`classroom_query.*`）只提醒不更新；Nginx、systemd 配置和其他网站不动。
 

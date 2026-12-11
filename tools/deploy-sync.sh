@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# 发布事线同步版：网页和同步服务代码一起更新，并把同一版本推送到 GitHub。
+# 发布事线同步版：网页和同步服务代码一起更新，并把同一版本推送到 GitHub（公开仓库，MIT 开源）。
 #
 # 用法（在这台 Mac 的「终端」里）：
 #   cd ~/Desktop/猫和老虎/我的尝试/事线 && bash tools/deploy-sync.sh
 #
-# 流程按《个人服务器部署方案》第六节：本地检查 → 推送 GitHub → 本地构建 → 只读检查服务器
+# 流程按《个人服务器部署方案》第六节：本地检查 → 接上 GitHub 上的新提交、检查只推项目文件 → 推送 GitHub → 本地构建 → 只读检查服务器
 # → 上传到暂存目录并逐个文件校验 → 备份旧版本并切换 → 公网验收；验收不过自动换回旧版本。
 # 网页：只替换 /var/www/shixian-shared 的静态文件。
 # 同步服务：只在 server/ 里同步服务自己用的文件和线上不一样时才更新；先在线备份 SQLite 库并做
@@ -108,10 +108,13 @@ step "1/9 本地检查"
 COMMIT=$(git rev-parse --short HEAD)
 echo "要发布的版本：$COMMIT $(git log -1 --format=%s)"
 if [ -z "${SHIXIAN_SKIP_PUSH:-}" ]; then
-  # 推送前核对仓库仍是私有：不登录访问 GitHub API，私有仓库应返回 404。
-  code=$(curl -s -o /dev/null -w '%{http_code}' https://api.github.com/repos/Lynn07160419/shixian || true)
-  [ "$code" = "404" ] || fail "GitHub 对未登录访问返回 $code（私有仓库应为 404），仓库可能已公开，停止推送。"
-  echo "仓库仍是私有。"
+  # 仓库已按你的决定公开（MIT 开源）。这里只报告现状；真正的把关在下一步：推上去的只能是项目文件。
+  code=$(curl -s -o /dev/null -w '%{http_code}' "${SHIXIAN_REPO_API:-https://api.github.com/repos/Lynn07160419/shixian}" || true)
+  case "$code" in
+    200) echo "GitHub 仓库是公开的：推上去的内容任何人都能看到。" ;;
+    404) echo "GitHub 仓库是私有的。" ;;
+    *) fail "读不到 GitHub 仓库的状态（返回 $code），先不推送。检查网络后再运行一次。" ;;
+  esac
   [ -r "$KEY" ] || [ -n "${SHIXIAN_SSH:-}" ] || fail "找不到部署密钥 $KEY。"
 fi
 
@@ -119,6 +122,24 @@ step "2/9 推送 GitHub"
 if [ -n "${SHIXIAN_SKIP_PUSH:-}" ]; then
   echo "（演练：跳过推送）"
 else
+  git fetch -q origin main
+  # GitHub 上有这台电脑还没有的提交（例如别处加的开源许可证）：把本地的新提交接在它们后面，不覆盖别人的提交。
+  if ! git merge-base --is-ancestor origin/main HEAD; then
+    echo "GitHub 上有这台电脑还没有的提交："
+    git log --oneline HEAD..origin/main | sed 's/^/  /'
+    if git rebase -q origin/main; then
+      COMMIT=$(git rev-parse --short HEAD)
+      echo "已把本地提交接在后面，要发布的版本变为：$COMMIT"
+    else
+      git rebase --abort || true
+      fail "本地提交和 GitHub 上的新提交有冲突，没有推送，线上也没有改动。请先手动合并再发布。"
+    fi
+  fi
+  # 公开仓库只放项目文件：数据库、密钥、配置、备份、日志和只留本机的资料一律不推。
+  risky=$(git -c core.quotepath=off diff --name-only origin/main..HEAD | grep -E '\.(sqlite3?|db|key|pem|p12|env|log)$|(^|/)\.env|(^|/)(account|assistant|study)\.json$|备份|旧记录|server-login|^docs/(deploy-logs|test-artifacts)/|^docs/(体验与美化讲解|需求偏好与核查记录|事线对话记录|课表数据)' || true)
+  [ -z "$risky" ] || fail "这些文件不该推到公开仓库，没有推送：$(echo "$risky" | tr '\n' ' ')"
+  echo "要推送的提交只含项目文件："
+  git diff --stat origin/main..HEAD | tail -1 | sed 's/^/  /'
   git push origin main
   git fetch -q origin main
   [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || fail "推送后 GitHub 上的 main 与本地不一致。"
