@@ -266,6 +266,37 @@ test('shared sync applies changes across two devices on an existing database', {
     assert.equal(desktop.scheduleOn(slots[0]).items[0].thread_id, null);
   });
 
+  await t.test('跨设备批量完结只提交一次，旧列表和撤销都不能覆盖后续修改', async () => {
+    await desktop.load();
+    const project = await desktop.createThread({ title: '周末活动' });
+    const branch = await desktop.createThread({ title: '确认场地', parent_id: project.id, status: 'waiting' });
+    const other = await desktop.createThread({ title: '活动手册', todos: ['校对'] });
+    const ids = [project.id, other.id];
+    await phone.load();
+    await desktop.updateThread(other.id, { title: '修订手册' });
+    await assert.rejects(phone.completeThreads(ids, { expectedRevision: phone.revision() }), /有更新/);
+    await phone.load();
+    assert.equal(phone.getThread(branch.id).status, 'waiting');
+    assert.equal(phone.getThread(other.id).title, '修订手册');
+    const revision = phone.revision();
+    const undo = await phone.completeThreads(ids, { expectedRevision: revision });
+    assert.equal(phone.revision(), revision + 1);
+    await desktop.load();
+    assert.deepEqual([...ids, branch.id].map(id => desktop.getThread(id).status), ['done', 'done', 'done']);
+    assert.equal(desktop.todosOfThread(other.id)[0].done, false);
+    await desktop.undoCompleteThread(undo);
+    await phone.load();
+    assert.equal(phone.getThread(branch.id).waiting_since, branch.waiting_since);
+    assert.equal(phone.getThread(project.id).status, 'waiting');
+    const again = await phone.completeThreads(ids);
+    await desktop.load();
+    await desktop.updateThread(other.id, { status: 'waiting' });
+    await assert.rejects(phone.undoCompleteThread(again), /未撤销完结/);
+    await phone.load();
+    assert.equal(phone.getThread(project.id).status, 'done');
+    assert.equal(phone.getThread(other.id).status, 'waiting');
+  });
+
   await t.test('commit notifications deliver the latest readable revision and catch up after reconnect', async () => {
     const eventsUrl = '/api/shixian/events';
     assert.equal((await nativeFetch(origin + eventsUrl)).status, 401);

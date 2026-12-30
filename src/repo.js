@@ -65,8 +65,8 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-// 安排的更新时间也是编辑时的版本号，连续写入同一毫秒仍需可区分。
-function scheduleVersion(previous) {
+// 安排和事项靠更新时间识别后续修改，同一毫秒的两次写入也要能区分。
+function nextVersion(previous) {
   const last = Date.parse(previous?.updated_at);
   return Number.isFinite(last) ? new Date(Math.max(Date.now(), last + 1)).toISOString() : nowIso();
 }
@@ -386,13 +386,13 @@ export async function setParent(threadId, parentId, { expectedRevision } = {}) {
     const row = requireRow(data, 'threads', threadId);
     const pid = parentId ? Number(parentId) : null;
     checkParent(data, row.id, pid);
-    replaceRow(data, 'threads', { ...row, parent_id: pid, updated_at: nowIso() });
+    replaceRow(data, 'threads', { ...row, parent_id: pid, updated_at: nextVersion(row) });
   }, expectedRevision);
   return getThread(threadId);
 }
 
 function threadPatch(row, patch) {
-  const next = { ...row, updated_at: nowIso() };
+  const next = { ...row, updated_at: nextVersion(row) };
   if (row.status === 'waiting' && !row.waiting_since) next.waiting_since = row.updated_at || row.last_activity_at || row.created_at;
   if ('title' in patch) next.title = titleText(patch.title);
   if ('counterpart' in patch) next.counterpart = String(patch.counterpart || '').trim();
@@ -417,15 +417,26 @@ export async function updateThread(id, patch, { expectedRevision } = {}) {
   }, expectedRevision);
   return getThread(id);
 }
-export function completeThread(id, { expectedRevision } = {}) {
+export function completeThread(id, options) {
+  return completeThreads([id], options);
+}
+
+/** 一批只提交一次。撤销清单只包含本次真正改过的事项和分支。 */
+export function completeThreads(threadIds, { expectedRevision } = {}) {
+  const selected = new Set(threadIds.map(Number));
   return mutate((data) => {
-    const thread = requireRow(data, 'threads', id);
+    if (!selected.size) throw new Error('请先选事项');
+    const existing = new Set(data.threads.map(row => row.id));
+    for (const id of selected) {
+      if (!existing.has(id)) throw new Error('有事项已被移除，请重新选择');
+    }
     const changes = [];
     data.threads = data.threads.map((row) => {
-      if ((row.id !== thread.id && row.parent_id !== thread.id) || row.status === 'done') return row;
+      if (row.status === 'done' || (!selected.has(row.id) && !selected.has(row.parent_id))) return row;
       const next = threadPatch(row, { status: 'done' });
+      const since = row.waiting_since || (row.status === 'waiting' ? row.updated_at || row.last_activity_at || row.created_at : null);
       changes.push({ id: row.id, updatedAt: next.updated_at, status: row.status,
-        waitingSince: row.waiting_since || null, closedAt: row.closed_at || null });
+        waitingSince: since, closedAt: row.closed_at || null });
       return next;
     });
     return changes;
@@ -433,14 +444,18 @@ export function completeThread(id, { expectedRevision } = {}) {
 }
 export function undoCompleteThread(changes) {
   return mutate((data) => {
-    for (const change of changes) {
-      const row = requireRow(data, 'threads', change.id);
+    const originals = new Map(changes.map(change => [change.id, change]));
+    data.threads = data.threads.map(row => {
+      const change = originals.get(row.id);
+      if (!change) return row;
       if (row.status !== 'done' || row.updated_at !== change.updatedAt) throw new Error('事项后来有过修改，未撤销完结');
-      replaceRow(data, 'threads', {
+      originals.delete(row.id);
+      return {
         ...row, status: change.status, waiting_since: change.waitingSince,
-        closed_at: change.closedAt, updated_at: nowIso(),
-      });
-    }
+        closed_at: change.closedAt, updated_at: nextVersion(row),
+      };
+    });
+    if (originals.size) throw new Error('有事项已被移除，未撤销完结');
   });
 }
 function threadDeletion(data, threadIds) {
@@ -655,7 +670,7 @@ function storeTodo(data, previous, next) {
       ? next.thread_id : item.thread_id;
     const changed = item => item.todo_id === next.id && (item.done !== next.done || item.thread_id !== owner(item));
     if (!schedule.items.some(changed)) return schedule;
-    return { ...schedule, updated_at: scheduleVersion(schedule), items: schedule.items.map(item => changed(item)
+    return { ...schedule, updated_at: nextVersion(schedule), items: schedule.items.map(item => changed(item)
       ? { ...item, thread_id: owner(item), done: next.done } : item) };
   });
   return replaceRow(data, 'todos', next);
@@ -713,7 +728,7 @@ function releaseScheduleLinks(data, todoIds, threadIds = new Set()) {
   data.schedules = data.schedules.map(schedule => {
     const affected = item => todoIds.has(item.todo_id) || threadIds.has(item.thread_id);
     if (!schedule.items.some(affected)) return schedule;
-    return { ...schedule, updated_at: scheduleVersion(schedule), items: schedule.items.map(item => !affected(item) ? item : {
+    return { ...schedule, updated_at: nextVersion(schedule), items: schedule.items.map(item => !affected(item) ? item : {
       ...item,
       todo_id: todoIds.has(item.todo_id) ? null : item.todo_id,
       thread_id: threadIds.has(item.thread_id) ? null : item.thread_id,
@@ -876,7 +891,7 @@ function writeSchedule(data, { date, title, items, overlap_reason, overlap_appro
   if (expectedScheduleVersion !== undefined && (previous?.updated_at || null) !== expectedScheduleVersion) {
     throw new Error('这天的安排刚有更新，请重新查看后再确认。');
   }
-  const time = scheduleVersion(previous);
+  const time = nextVersion(previous);
   const schedule = {
     id: previous?.id || nextId(data, 'schedules'), date, title: title.trim(),
     created_at: previous?.created_at || time, updated_at: time,
@@ -913,7 +928,7 @@ export function setScheduleItemDone(id, index, done, { expectedUpdatedAt } = {})
       storeTodo(data, todo, { ...todo, done, done_at: done ? todo.done_at || nowIso() : null });
       return;
     }
-    replaceRow(data, 'schedules', { ...schedule, updated_at: scheduleVersion(schedule),
+    replaceRow(data, 'schedules', { ...schedule, updated_at: nextVersion(schedule),
       items: schedule.items.map((row, i) => i === index ? { ...row, done } : row) });
   });
 }

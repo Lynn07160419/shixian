@@ -1,51 +1,9 @@
-/* 首页每行保留名称、状态、到期提醒和待办完成数。 */
 .app--overview { padding-bottom: 48px; }
 .view-tabs { display: flex; align-items: center; gap: clamp(11px, 4vw, 26px); }
 .view-tab { display: flex; align-items: center; gap: 7px; min-height: 44px; color: var(--ink-3); white-space: nowrap; font-weight: 400; }
 .view-tab[aria-pressed="true"] { color: var(--accent); font-weight: 650; }
-.project { padding: 4px 0; }
-.project.is-fresh { animation: fresh-row 2.2s ease-out; }
-.project__head, .project__head > .grow, .project__meta { display: flex; align-items: center; gap: 16px; }
-.project__head > .grow, .project__head h2 { min-width: 0; }
-.project__head h2 { flex: 1; }
-.project__aside { flex: none; width: 3em; }
-.project__meta .work-due { order: -1; }
-.project__meta .work-status-menu, .project__meta > .work-status { order: 1; }
-.project__title { text-align: left; min-height: 44px; font-weight: 500; line-height: 1.6; overflow-wrap: anywhere; }
-.project__title:hover { color: var(--accent); }
-.project__meta { flex-wrap: wrap; justify-content: end; gap: 0 12px; max-width: 50%; color: var(--ink-2); }
-.project__meta .work-status--picker { min-height: 44px; font-weight: 400; }
-.project__meta:empty { display: none; }
-.project__meta .choice-menu__popup { inset-inline: auto 0; }
-.project__choice .project__title { min-height: auto; }
-@media (max-width: 639px) {
-  .project__head, .project__head > .grow { gap: 10px; }
-  .project__meta { gap: 0 8px; max-width: 58%; }
-  .project__aside { width: auto; }
-  .project__aside:has([hidden]) { display: none; }
-  .project__meta:has(.work-due) .work-status--picker { min-height: 34px; }
-}
-.project-list--selecting { display: grid; gap: 8px; padding-block: 8px; }
-@media (pointer: coarse) {
-  .project__meta .choice-menu__button.work-status--picker { min-height: 44px; margin-block: 0; }
-}
-.project-list--selecting .project { padding: 6px 12px 12px; }
-.project-list--selecting .project[data-picked="true"] { border-radius: var(--r-sm); background: var(--accent-soft); }
-.project-list--selecting .project__head { display: block; }
-.project-list--selecting .project__meta { padding-inline-start: 30px; margin-top: 0; }
-.project__choice { display: flex; align-items: center; gap: 10px; min-height: 44px; width: 100%; }
-.project__mark { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border: 1px solid var(--line-strong); border-radius: 3px; color: transparent; }
-.project__mark svg { width: 12px; height: 12px; }
-.project__choice:focus-visible { outline: none; }
-.project__choice:focus-visible .project__mark { outline: 2px solid var(--accent); outline-offset: 2px; }
-.project__choice[aria-checked="true"] .project__mark { border-color: var(--accent); background: var(--accent); color: var(--surface); }
 .text-link { display: inline-block; color: var(--accent); min-height: 36px; text-align: left; }
 .text-link:hover { color: var(--accent); }
-.project__open { flex: none; }
-.project__next { display: flex; gap: 20px; text-align: left; align-items: baseline; width: 100%; padding: 18px 0 0; }
-.project__next .work-label { flex: none; }
-.project__coordination { display: block; width: 100%; text-align: left; padding: 16px 0 0; margin-top: 18px; color: var(--ink-2); }
-.project__scope { color: var(--ink-2); padding-bottom: 20px; }
 .overview-empty { padding: 42px 0; color: var(--ink-3); }
 .search-hit__file { margin-top: 5px; overflow-wrap: anywhere; }
 .search-hit__file:not(.inbox-text), .pick-row .tiny { font-weight: 400; }
@@ -56,7 +14,7 @@
 .search-result:focus-visible { outline-offset: -1px; border-radius: var(--r-sm); }
 .search-results .search-result.is-returned:not(:focus-visible) { background: var(--accent-soft); }
 .search-result.is-returned .search-return-note { display: inline; }
-.search-result, .project__title, .project__meta .work-status--picker, .work-lane__link, .tl-item { scroll-margin-top: 64px; }
+.search-result, .work-lane__link, .tl-item { scroll-margin-top: 64px; }
 
 .work-status { display: inline-flex; align-items: center; gap: 6px; color: var(--work-status-color, var(--accent)); line-height: 1.5; white-space: nowrap; }
 .work-status[data-status="waiting"] { --work-status-color: var(--wait); }
@@ -209,8 +167,6 @@
   .latest-context { padding-top: 22px; margin-top: 22px; }
   .overview-page .topbar__brand--clip { max-width: 38vw; }
 }
-.home-filters { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 6px; }
-.home-filter-label { display: inline-flex; align-items: center; gap: 12px; color: var(--ink-3); }
 .choice-menu { position: relative; min-width: 0; max-width: 100%; }
 .choice-menu__button {
   display: inline-flex;
@@ -279,16 +235,8 @@
 @media (pointer: coarse) {
   .choice-menu__button.work-status--picker { min-height: 44px; }
 }
-.home-batch-tools { display: flex; align-items: center; gap: 12px; }
-.home-batch-tools .btn { min-height: 44px; padding-inline: 6px; }
-.home-batch-tools .home-multi { padding-inline-end: 0; color: var(--ink-2); }
-.home-batch-actions { flex-wrap: wrap; }
-.home-batch-actions [role="status"] { overflow-wrap: anywhere; }
-.batch-hint { width: 100%; padding-bottom: 8px; }
 .merge-preview { margin: 10px 0; overflow-wrap: anywhere; }
 .merge-preview li { padding-block: 5px; }
-button.project__title { display: block; width: 100%; }
-.project:has(button.project__title:hover) { background: var(--surface-2); }
 button.work-todo__text:hover > span:first-child, button.todo__text:hover { color: var(--accent); }
 .detail-page .thread-head__facts .fact { border-bottom: 0; }
 .detail-page .topbar .btn { min-height: 38px; }
@@ -382,9 +330,12 @@ button.work-todo__text:hover > span:first-child, button.todo__text:hover { color
 .capture-fab__icon { display: flex; }
 .capture-fab__icon svg { width: 18px; height: 18px; }
 .home-page:has(.project-list--selecting) .capture-fab { display: none; }
-body:has(.capture-fab.is-shown) .toast-wrap { bottom: calc(80px + env(safe-area-inset-bottom)); }
+body:has(.project-list--selecting) .toast-wrap { bottom: calc(80px + env(safe-area-inset-bottom)); }
+@media (max-width: 767px) {
+  body:has(.capture-fab.is-shown) .toast-wrap { bottom: calc(80px + env(safe-area-inset-bottom)); }
+  .home-page { padding-bottom: 72px; }
+}
 @media (min-width: 768px) { .capture-fab { display: none; } }
-@media (max-width: 767px) { .home-page { padding-bottom: 72px; } }
 
 /* 手指比鼠标粗：常点的小控件，点按范围补到约 44px，外观不变。 */
 @media (pointer: coarse) {

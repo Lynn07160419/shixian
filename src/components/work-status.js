@@ -5,10 +5,11 @@ import { choiceMenu } from './choice-menu.js';
 
 export const STATUS_LABEL = { active: '推进中', waiting: '等回复', done: '已完结' };
 
-export function pickWorkStatus(thread, onChange) {
+export function pickWorkStatus(thread, onChange, onComplete) {
   const menu = choiceMenu({
     label: `切换「${thread.title}」的状态`, choices: Object.entries(STATUS_LABEL), value: thread.status, controlled: true,
     onSelect: async (status) => {
+      if (status === 'done' && onComplete) return onComplete();
       const { button } = menu;
       button.setAttribute('aria-disabled', 'true');
       button.setAttribute('aria-busy', 'true');

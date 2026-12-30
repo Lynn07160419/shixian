@@ -1,8 +1,8 @@
 /** 首页录入、独立待办与主事项总览。 */
-import { el, glyph, icon } from '../dom.js';
+import { el, icon } from '../dom.js';
 import { go, replaceRouteQuery, attentionPath, queryId } from '../router.js';
-import { toast, focusItem } from '../ui.js';
-import { dueLabel, dueTone, relative } from '../format.js';
+import { toast, focusItem, confirmDialog } from '../ui.js';
+import { dueLabel, dueTone, relative, truncate } from '../format.js';
 import * as repo from '../repo.js';
 import { composerCard } from '../components/composer.js';
 import { choiceMenu, closeChoiceMenu } from '../components/choice-menu.js';
@@ -43,7 +43,7 @@ export function render({ query = new URLSearchParams() } = {}) {
   controller = new AbortController();
   const today = todayOverview(controller.signal);
   const page = el('div', { class: 'overview-page home-page' });
-  const body = el('div', { class: 'home-projects' });
+  const body = el('section', { class: 'home-projects', 'aria-label': '事项' });
   const quickTodos = el('section', { class: 'home-todos', 'aria-label': '首页待办' });
   const status = query.get('status');
   let filter = Object.hasOwn(FILTER_LABELS, status) ? status : 'open';
@@ -54,6 +54,10 @@ export function render({ query = new URLSearchParams() } = {}) {
   const rows = new Map();
   const filters = choiceMenu({ label: '显示哪些事项', choices: Object.entries(FILTER_LABELS), value: filter, onSelect: setFilter });
   filters.button.classList.add('home-filter');
+  const switchView = el('button', { class: 'home-switch', onClick: () => {
+    setFilter(filter === 'done' ? 'open' : 'done');
+    filters.button.focus({ preventScroll: true });
+  } });
   let order = Object.hasOwn(ORDERS, query.get('order')) ? query.get('order') : 'urgency';
   const sort = choiceMenu({ label: '事项排序', choices: Object.entries(ORDERS), value: order, onSelect: key => {
     order = key;
@@ -76,18 +80,21 @@ export function render({ query = new URLSearchParams() } = {}) {
   } });
   const tools = el('div', { class: 'home-batch-tools' }, [sort.node, selectAll, toggleSelect]);
   const toolbar = el('div', { class: 'home-filters' }, [
-    el('div', { class: 'home-filter-label' }, [filters.node]), tools,
+    el('div', { class: 'home-filter-label' }, [filters.node, switchView]), tools,
   ]);
   const list = el('div', { class: 'project-list', 'aria-label': '事项总览' });
   const count = el('span', { class: 'small faint grow', role: 'status' });
-  const hint = el('p', { class: 'small muted batch-hint' });
-  const deleteBtn = el('button', { class: 'btn btn--danger', text: '删除所选', 'aria-haspopup': 'dialog', onClick: deleteSelected });
-  const mergeBtn = el('button', { class: 'btn btn--primary', text: '合并事项', 'aria-haspopup': 'dialog', onClick: mergeSelected });
-  const batchBar = el('div', { class: 'batch-actions home-batch-actions' }, [count, deleteBtn, mergeBtn, hint]);
+  const deleteBtn = el('button', { class: 'btn btn--danger', 'aria-label': '删除所选', 'aria-haspopup': 'dialog', onClick: deleteSelected },
+    ['删除', el('span', { text: '所选' })]);
+  const mergeBtn = el('button', { class: 'btn', 'aria-label': '合并事项', 'aria-haspopup': 'dialog', onClick: mergeSelected },
+    ['合并', el('span', { text: '事项' })]);
+  const completeBtn = el('button', { class: 'btn home-primary', text: '完结所选', onClick: () => complete([...picks]) });
+  const batchBar = el('div', { class: 'batch-actions home-batch-actions', role: 'group', 'aria-label': '批量操作' },
+    [count, deleteBtn, mergeBtn, completeBtn]);
   body.append(toolbar, list, batchBar);
   const nav = homeNav(controller.signal);
-  const summaryLine = el('p', { class: 'overview-hero__sub' });
-  const create = el('button', { class: 'btn action', 'aria-haspopup': 'dialog',
+  const summaryLine = el('p', { class: 'overview-hero__sub', role: 'status' });
+  const create = el('button', { class: 'btn home-primary', 'aria-haspopup': 'dialog',
     onClick: () => newProject(afterCreate) }, ['新建事项']);
   const hero = el('div', { class: 'overview-hero' }, [
     el('div', { class: 'visually-hidden' }, [el('h1', { class: 'record-title', text: '事项' }), summaryLine]), create,
@@ -124,6 +131,12 @@ export function render({ query = new URLSearchParams() } = {}) {
   }
   // 点下其他条目时，等点击完成再收起工具，否则列表上移，松手会点空。
   const { signal } = controller;
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && selecting && !body.inert && !document.querySelector('.sheet, [role="menu"]:not([hidden])')
+        && !event.target.closest?.('input, textarea')) {
+      toggleSelect.click();
+    }
+  }, { signal });
   composer.addEventListener('focusin', () => composer.classList.add('is-writing'), { signal });
   document.addEventListener('click', event => {
     if (!composer.contains(event.target) && !composer.matches(':focus-within') && !event.target.closest?.('.sheet')) {
@@ -138,6 +151,62 @@ export function render({ query = new URLSearchParams() } = {}) {
   function exitSelection() {
     selecting = false;
     picks.clear();
+  }
+  // 一般直接完结，只有跨筛选选中了看不见的事项时，才先说清范围。
+  async function complete(ids) {
+    if (body.inert) return;
+    const targets = ids.map(repo.getThread).filter(t => t && t.status !== 'done');
+    if (!targets.length) return;
+    const expectedRevision = repo.revision();
+    const hidden = targets.filter(t => !rows.has(t.id));
+    if (hidden.length && !await confirmDialog({
+      title: `完结所选的 ${targets.length} 件事项？`,
+      message: `其中 ${hidden.length} 件不在当前列表里。\n${hidden.map(t => t.title).join('、')}`,
+      confirmText: '确认完结',
+    })) return;
+    if (!page.isConnected) return;
+    const first = targets[0];
+    const index = visible.findIndex(t => t.id === first.id);
+    body.setAttribute('aria-busy', 'true');
+    body.inert = true;
+    let changes;
+    try {
+      changes = await repo.completeThreads(targets.map(t => t.id), { expectedRevision });
+    } catch (error) {
+      toast(error.message);
+      // 另一台设备可能刚改过记录。多选时自动刷新暂停，主动取回最新列表再让用户重试。
+      await repo.load().catch(() => {});
+      if (page.isConnected && expectedRevision !== repo.revision()) {
+        refreshTargets();
+        paint();
+      }
+      return;
+    } finally {
+      body.inert = false;
+      body.removeAttribute('aria-busy');
+    }
+    exitSelection();
+    refreshAfterCompletion(first.id, index, 'cheer');
+    const label = targets.length === 1 ? `「${truncate(first.title, 16)}」` : ` ${targets.length} 件事项`;
+    const branches = targets.reduce((n, t) => n + t.children.filter(kid => kid.status !== 'done').length, 0);
+    toast(`已完结${label}${branches ? `及 ${branches} 条子事线` : ''}`, {
+      action: '撤销', duration: 10000, onAction: async () => {
+        try {
+          await repo.undoCompleteThread(changes);
+          refreshAfterCompletion(first.id, index, 'wink');
+          if (page.isConnected && rows.has(first.id)) {
+            for (const t of targets) rows.get(t.id)?.classList.add('is-fresh');
+          } else toast('已恢复原状态');
+        } catch (error) { toast(error.message); }
+      },
+    });
+  }
+  function refreshAfterCompletion(id, index, reaction) {
+    if (!page.isConnected) { document.dispatchEvent(new Event('shixian:records-saved')); return; }
+    refreshTargets();
+    paintProjects(reaction);
+    const row = rows.get(id) || rows.get(visible[Math.min(index, visible.length - 1)]?.id);
+    focusItem(row?.querySelector('h2 button') || filters.button, { scroll: 'nearest', mark: false });
   }
   async function deleteSelected() {
     if (!picks.size || !await confirmThreadsDeletion([...picks]) || !page.isConnected) return;
@@ -224,10 +293,17 @@ export function render({ query = new URLSearchParams() } = {}) {
     quickTodos.classList.remove('is-folded');
     quickTodos.replaceChildren();
     if (todos.length) {
-      if (pendingTodos) quickTodos.appendChild(el('h2', { class: 'home-todos__heading', text: '随手待办' }));
       quickTodos.appendChild(renderTodos(null, { editing: true, onChange: afterTodoChange }));
       const completed = quickTodos.querySelector('.work-completed');
-      if (completed && completedOpen) completed.open = true;
+      if (completed) {
+        completed.open = !!completedOpen;
+        const summary = completed.querySelector('summary');
+        const updateLabel = () => {
+          summary.textContent = completed.open ? '收起已完成' : `查看已完成（${todos.length - pendingTodos}）`;
+        };
+        completed.addEventListener('toggle', updateLabel);
+        updateLabel();
+      }
       if (pendingTodos > 3) {
         const more = el('button', { class: 'text-link quick-expand', onClick: () => { expanded = !expanded; sync(); } });
         function sync() {
@@ -246,6 +322,8 @@ export function render({ query = new URLSearchParams() } = {}) {
     const all = repo.listThreads({ includeDone: true });
     const validIds = new Set(all.map((thread) => thread.id));
     for (const id of picks) if (!validIds.has(id)) picks.delete(id);
+    if (!all.length) exitSelection();
+    list.classList.toggle('project-list--selecting', selecting);
     const open = all.filter((t) => t.status !== 'done');
     const totalTodos = repo.listTodos().filter(todo => !todo.done).length;
     const reminders = projectReminders();
@@ -272,6 +350,9 @@ export function render({ query = new URLSearchParams() } = {}) {
     }
 
     filters.setValue(filter);
+    switchView.hidden = selecting || (filter !== 'done' && all.length === open.length);
+    switchView.textContent = filter === 'done' ? FILTER_LABELS.open : FILTER_LABELS.done;
+    switchView.classList.toggle('home-switch--open', filter === 'done');
     toggleSelect.hidden = !visible.length && !selecting;
     toggleSelect.textContent = selecting ? '退出多选' : '多选';
     toggleSelect.setAttribute('aria-expanded', String(selecting));
@@ -284,11 +365,11 @@ export function render({ query = new URLSearchParams() } = {}) {
       const priority = new Map([...reminders.keys()].map((id, index) => [id, index]));
       visible.sort((a, b) => (priority.get(a.id) ?? reminders.size) - (priority.get(b.id) ?? reminders.size));
     }
-    list.classList.toggle('project-list--selecting', selecting);
     for (const thread of visible) {
       const row = project(thread, {
         filter, showRecent: order === 'recent', fresh: thread.id === freshId, reminder: ['open', 'attention'].includes(filter) ? reminders.get(thread.id) : null,
         onStatusChange: !selecting && !thread.children.length ? afterStatusChange : null,
+        onComplete: !selecting && thread.status !== 'done' ? () => complete([thread.id]) : null,
         onPick: selecting ? () => {
           if (picks.has(thread.id)) picks.delete(thread.id);
           else picks.add(thread.id);
@@ -309,18 +390,20 @@ export function render({ query = new URLSearchParams() } = {}) {
     }
     selectAll.textContent = visible.every((thread) => picks.has(thread.id)) ? '取消全选' : '全选';
     const hidden = picks.size - visible.filter((thread) => picks.has(thread.id)).length;
-    count.textContent = `已选 ${picks.size} 件${hidden ? `（${hidden} 件未显示）` : ''}`;
-    const hasChildren = [...picks].some((id) => repo.getThread(id)?.children.length);
+    count.textContent = `已选 ${picks.size} 件`;
+    if (hidden) count.append(el('span', { text: `${hidden} 件未显示` }));
+    const selected = [...picks].map(repo.getThread);
+    const hasChildren = selected.some(t => t.children.length);
     deleteBtn.disabled = !picks.size;
     mergeBtn.disabled = picks.size < 2 || hasChildren;
-    hint.textContent = hasChildren ? '有子事线的事项可以删除，不能参与合并。' : picks.size === 1 ? '再选一件就能合并。' : '';
-    hint.hidden = !hint.textContent;
+    mergeBtn.title = hasChildren ? '有子事线的事项不能合并' : '合并两件或更多独立事项';
+    completeBtn.disabled = !selected.some(t => t.status !== 'done');
   }
   paint();
   return page;
 }
 
-function project(thread, { filter, showRecent, fresh, reminder, onPick, onStatusChange }) {
+function project(thread, { filter, showRecent, fresh, reminder, onPick, onStatusChange, onComplete }) {
   const path = reminder ? attentionPath(reminder) : `/thread/${thread.id}`;
   const label = thread.status === 'done' ? '' : reminder?.reason || dueLabel(thread.due_date);
   const tone = reminder?.tone || dueTone(thread.due_date);
@@ -329,7 +412,7 @@ function project(thread, { filter, showRecent, fresh, reminder, onPick, onStatus
     'aria-label': thread.title,
   });
   root.appendChild(el('div', { class: 'project__head' }, [
-    el('div', { class: 'grow' }, [
+    el('div', { class: 'project__main' }, [
       el('h2', {}, [onPick ? el('button', {
         class: 'project__choice', role: 'checkbox', 'aria-checked': 'false', onClick: onPick,
       }, [
@@ -341,13 +424,18 @@ function project(thread, { filter, showRecent, fresh, reminder, onPick, onStatus
         onClick: (event) => go(path, { from: event.currentTarget }),
       })]),
       el('div', { class: 'project__meta' }, [
-        onStatusChange ? pickWorkStatus(thread, onStatusChange) : statusMark(thread),
         label ? el('span', { class: 'work-due', id: `project-due-${thread.id}`, dataset: { tone }, text: label }) : null,
         showRecent && thread.last_entry ? el('span', { text: relative(thread.last_activity_at) }) : null,
         filter === 'waiting' && thread.status !== 'waiting' ? el('span', { text: '有工作在等回复' }) : null,
       ]),
     ]),
-    onPick ? null : el('div', { class: 'project__aside' }, [taskMeter(thread)]),
+    taskMeter(thread),
+    onStatusChange ? pickWorkStatus(thread, onStatusChange, onComplete) : statusMark(thread),
+    onComplete ? el('button', {
+      class: 'project__finish', type: 'button', text: '完结', onClick: onComplete,
+      'aria-label': `完结「${thread.title}」${thread.children.length ? '及其子事线' : ''}`,
+      title: thread.children.length ? '同时完结子事线，保留待办和进展' : '完结事项，保留待办和进展',
+    }) : null,
   ]));
   return root;
 }

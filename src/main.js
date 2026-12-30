@@ -55,7 +55,7 @@ async function boot() {
 
 function watchExternalChanges() {
   const canRefresh = () => document.visibilityState === 'visible'
-    && !document.querySelector('.assistant-page[aria-busy="true"]')
+    && !document.querySelector('.assistant-page[aria-busy="true"], .home-projects[aria-busy="true"]')
     && !document.querySelector('[data-dirty="true"], .sheet, [data-editing="true"], .project-list--selecting, .inbox-list--selecting, .todo__box[aria-busy], .is-completing')
     && !document.querySelector('.work-status--picker[aria-busy="true"], .work-status--picker[aria-expanded="true"]')
     && !document.activeElement?.closest('input, textarea, .choice-menu:not(.work-status-menu)');

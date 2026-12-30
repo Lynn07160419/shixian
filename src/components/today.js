@@ -17,18 +17,20 @@ export function todayOverview(signal) {
   const now = new Date();
   const date = ymd(now);
   const path = `/schedules?date=${date}`;
-  const stamp = el('div', { class: 'day-stamp', text: `${now.getMonth() + 1} 月 ${now.getDate()} 日　周${'日一二三四五六'[now.getDay()]}` });
+  const stamp = el('h2', { class: 'day-stamp', text: `${now.getMonth() + 1} 月 ${now.getDate()} 日　周${'日一二三四五六'[now.getDay()]}` });
   const week = weekdays(date, new Set(repo.listSchedules().filter(row => row.items.length).map(row => row.date)), value => go(`/schedules?date=${value}`));
   const brief = el('div', { class: 'day-brief' });
   const details = link([], path, 'agenda', 'day-list');
   const message = el('p', { class: 'tiny muted', role: 'status' });
   const schedule = link(['安排表'], path, 'schedules', 'home-schedule-link');
-  const taskLink = link(['待办清单'], '/tasks', 'tasks', 'home-task-link');
+  const total = el('span', { class: 'day-total' });
+  const taskLink = link(['待办清单', total], '/tasks', 'tasks', 'home-task-link');
+  const heading = el('h2', { class: 'home-todos__heading', text: '随手待办' });
   const node = el('aside', { class: 'day-column', 'aria-label': '今天' }, [
-    stamp, week, el('div', { class: 'day-content' }, [
-      el('section', { class: 'agenda', 'aria-label': '今天的安排' }, [schedule, message, details]),
-      el('section', { class: 'day-tasks' }, [taskLink, brief]),
+    el('section', { class: 'agenda', 'aria-label': '今天的安排' }, [
+      stamp, schedule, week, message, details,
     ]),
+    el('div', { class: 'day-tasks' }, [heading, taskLink, brief]),
   ]);
   let events = [];
   let waiting = false;
@@ -55,17 +57,20 @@ export function todayOverview(signal) {
   }
   function paint() {
     const todos = repo.listTodos();
+    heading.hidden = !repo.todosOfThread(null).length;
     const groups = groupTasks(todos, date);
     const count = todos.length - groups.done.length;
     const overdue = groups.overdue.length;
     const due = groups.today.length;
     brief.replaceChildren();
+    total.hidden = !count || !!(overdue || due);
+    total.textContent = `${count} 项`;
     if (overdue || due) {
       const urgent = link([], '/tasks?view=today', 'urgent', 'day-urgent');
       if (overdue) urgent.append(el('span', { class: 'day-overdue', text: `${overdue} 项逾期` }));
       if (due) urgent.append(el('span', { text: `${due} 项今天到期` }));
       brief.append(urgent);
-    } else brief.append(el('span', { text: count ? `${count} 项` : '暂无待办' }));
+    }
     paintSchedule();
   }
   const refresh = watchCalendar({
