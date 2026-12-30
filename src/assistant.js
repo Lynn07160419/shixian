@@ -203,18 +203,23 @@ async function requestReply(finalOnly) {
   }
 }
 
-export async function sendChat(text) {
+export async function sendChat(text, shortcut = null) {
   const content = text.trim();
   if (!content || content.length > 12000 || chat.busy) return;
   if (!chat.config?.configured) throw new Error(errors.assistant_not_configured);
   const priorityQuestion = /^(?:我|今天|现在|应该|该|要|可以)*先做(?:什么|啥|哪几件事|哪三件事)[？?。]?$/.test(content);
-  const intent = priorityQuestion ? 'priorities' : chat.intent;
-  const readOnly = chat.readOnly || !!intent || /只给建议|只做回顾|只起草|只读查询|不(要)?(修改|改动|写入|保存)任何记录/.test(content);
+  const intent = shortcut?.intent || (priorityQuestion ? 'priorities' : shortcut ? '' : chat.intent);
+  const source = shortcut ? shortcut.source : chat.source;
+  const readOnly = !!shortcut || chat.readOnly || !!intent || /只给建议|只做回顾|只起草|只读查询|不(要)?(修改|改动|写入|保存)任何记录/.test(content);
   chat.messages.push({ role: 'user', content, sent_at: new Date().toISOString(), read_only: readOnly,
-    ...(intent ? { intent } : {}), ...(chat.source ? { source: chat.source } : {}) });
-  chat.source = null;
-  chat.draft = '';
-  chat.intent = '';
+    ...(intent ? { intent } : {}), ...(source ? { source } : {}), ...(shortcut?.label ? { label: shortcut.label } : {}) });
+  // 快捷提问只发送用户点的那一项，未发送的手写内容、归属和权限原样保留。
+  if (!shortcut || !chat.draft.trim()) {
+    chat.source = null;
+    chat.draft = '';
+    chat.intent = '';
+    if (shortcut) chat.readOnly = true;
+  }
   save();
   return continueChat();
 }

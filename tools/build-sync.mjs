@@ -15,6 +15,15 @@ for (const name of ['db.js', 'backup.js', 'schedule-data.js', 'styles/base.css',
 let html = await readFile(join(source, 'index.html'), 'utf8');
 html = html.replace('<head>', '<head>\n<meta name="shixian-storage" content="server">');
 
+// 仅将可选表情的短文件名写到入口，图片本身由同步服务在登录后提供。
+const stickers = await readdir(join(source, 'server/stickers'), { withFileTypes: true }).catch(error => {
+  if (error.code === 'ENOENT') return [];
+  throw error;
+});
+const names = stickers.filter(entry => entry.isFile() && /^[a-z][a-z0-9_-]{0,31}\.(png|jpg|webp)$/.test(entry.name))
+  .map(entry => entry.name).sort();
+if (names.length) html = html.replace('</head>', `<meta name="shixian-stickers" content="${names.join(',')}">\n</head>`);
+
 // 正式站禁用文件缓存。将应用入口及其依赖合为一份脚本和一份样式，避免首次打开串行请求几十个模块。
 // 直接预览源码、登录和旧记录导出仍使用独立文件，未安装构建依赖时沿用原发布方式。
 const bundler = await import('esbuild').catch(error => {

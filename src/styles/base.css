@@ -1,26 +1,29 @@
 /* 页面使用同一字号，信息层次由位置、字重和颜色区分。 */
 :root {
-  --paper: #f8faf9;
-  --surface: #fff;
-  --surface-2: #f2f6f4;
-  --surface-3: #e9efec;
-  --ink: #182e28;
-  --ink-2: #4a6159;
-  --ink-3: #60726d;
-  --line: #dfe7e3;
-  --line-strong: #c1d0ca;
-  --accent: #126951;
-  --accent-ink: #105541;
-  --accent-soft: #def0e8;
-  --wait: #94580d;
-  --wait-soft: #fff1d5;
-  --danger: #b1372c;
+  --paper: #eef8ed;
+  --surface: #fbfff9;
+  --surface-2: #e7f4e4;
+  --surface-3: #ddefda;
+  --ink: #133a24;
+  --ink-2: #375e41;
+  --ink-3: #516e55;
+  --line: #d2e8cf;
+  --line-strong: #a2c8a5;
+  --accent: #05743a;
+  --accent-ink: #04592e;
+  --accent-soft: #d6efcf;
+  --on-accent: #f6fff4;
+  --toast: #103d24;
+  --toast-action: #aff5bd;
+  --wait: #81600e;
+  --wait-soft: #faf1d3;
+  --danger: #ac3931;
   --danger-soft: #fbebe8;
   --r-sm: 7px;
   --r: 12px;
   --r-lg: 16px;
   --content-width: 760px;
-  --shadow: 0 10px 38px rgba(18,58,45,.12);
+  --shadow: 0 10px 38px rgba(16,74,37,.13);
   --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
           "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   --font-record: var(--font);
@@ -28,7 +31,9 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; accent-color: var(--accent); }
+::selection { background: #bceab9; color: var(--ink); }
+input, textarea { caret-color: var(--accent); }
 
 body {
   margin: 0;

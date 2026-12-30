@@ -17,6 +17,9 @@ from http.server import ThreadingHTTPServer
 from server.sync_server import COOKIE, Handler, Store
 
 root = Path(sys.argv[1])
+Handler.sticker_dir = root / "stickers"
+Handler.sticker_dir.mkdir()
+(Handler.sticker_dir / "sample.png").write_bytes(b"sample")
 database = root / "records.sqlite3"
 with sqlite3.connect(database) as db:
     db.execute("CREATE TABLE snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL, body TEXT NOT NULL)")
@@ -102,6 +105,17 @@ test('shared sync applies changes across two devices on an existing database', {
     import('../src/repo.js?desktop'), import('../src/repo.js?phone'),
   ]);
   globalThis.BroadcastChannel = oldBroadcastChannel;
+
+  await t.test('optional companion images are available only after sign-in', async () => {
+    const path = '/api/shixian/assistant/stickers/';
+    assert.equal((await nativeFetch(new URL(path + 'sample.png', origin))).status, 401);
+    const response = await request(path + 'sample.png');
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Content-Type'), 'image/png');
+    assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+    assert.equal(await response.text(), 'sample');
+    assert.equal((await request(path + 'absent.png')).status, 404);
+  });
 
   await t.test('both devices keep the old file and exchange only the checked todo', async (step) => {
     const baseline = await (await request(snapshotUrl + '?since=46')).json();

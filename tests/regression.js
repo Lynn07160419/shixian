@@ -305,7 +305,7 @@ async function run() {
     await repo.setScheduleItemDone(before.id, 0, true);
     const view = scheduleDraftPreview(proposed.draft, { basedOn: proposed.basedOn });
     mount(view.node);
-    assert(view.node.querySelector('button').disabled);
+    assert(view.node.querySelector('.draft-actions .btn.action').disabled);
     assert(!view.node.querySelector('a[href*="schedules"]').hidden);
     assert(view.node.textContent.includes('已有更新'));
   });

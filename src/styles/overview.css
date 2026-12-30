@@ -369,9 +369,9 @@ button.work-todo__text:hover > span:first-child, button.todo__text:hover { color
   padding: 0 18px 0 14px;
   border-radius: 24px;
   background: var(--accent);
-  color: #F7F7F2;
+  color: var(--on-accent);
   font-weight: 600;
-  box-shadow: 0 6px 18px rgba(27, 29, 25, .18), 0 1px 3px rgba(27, 29, 25, .12);
+  box-shadow: 0 6px 18px rgba(16, 58, 29, .18), 0 1px 3px rgba(16, 58, 29, .12);
   opacity: 0;
   visibility: hidden;
   transform: translateY(10px);

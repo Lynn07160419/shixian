@@ -1,7 +1,9 @@
 import * as repo from '../src/repo.js';
-import { chat, sendChat, continueChat, newChat, requestHistory } from '../src/assistant.js';
+import { chat, sendChat, continueChat, newChat, requestHistory, setChatDraft } from '../src/assistant.js';
 import { render, destroy } from '../src/pages/assistant.js';
 import { closeSheets } from '../src/ui.js';
+import { ymd } from '../src/format.js';
+import { scheduleSlotAction } from '../src/components/assistant-shortcuts.js';
 
 if (location.port !== '5189') throw new Error('仅允许在独立回归测试站运行。');
 const nativeFetch = window.fetch.bind(window);
@@ -22,6 +24,16 @@ window.fetch = async (resource, options = {}) => {
   const path = new URL(resource, location.href).pathname, method = options.method || 'GET';
   if (!path.startsWith('/api/shixian/')) return nativeFetch(resource, options);
   if (path.endsWith('/snapshot')) {
+    if (method === 'PATCH' && ['gap', 'quick-todo'].includes(mode)) {
+      const body = JSON.parse(options.body);
+      const key = mode === 'gap' ? 'schedules' : 'todos';
+      assert(body.revision === revision && Object.keys(body.changes).every(name => name === key));
+      const { put, remove } = body.changes[key];
+      snapshot[key] = snapshot[key].filter(row => !remove.includes(row.id) && !put.some(next => next.id === row.id)).concat(put);
+      Object.assign(snapshot.sequences, body.sequences);
+      writes++;
+      return Response.json({ revision: ++revision });
+    }
     if (method === 'PATCH' && ['save', 'overlap-save', 'overlap-race'].includes(mode)) {
       const body = JSON.parse(options.body);
       assert(Object.keys(body.changes).every(key => key === 'schedules'), '改动了样例以外的表');
@@ -35,6 +47,8 @@ window.fetch = async (resource, options = {}) => {
     if (method === 'GET') return Response.json({ configured: true, tools });
     const body = JSON.parse(options.body); posts.push(body);
     const index = posts.length;
+    if (mode === 'gap') return reply({ content: '[核对样稿](#/?todo=18) 先看批注。' });
+    if (mode === 'quick-todo') return reply({ content: '整理最新样稿' });
     if (mode === 'followups') return reply({ content: '等待确认样稿\n> 想请你确认一下样稿，今天方便看吗？' });
     if (mode === 'read-only' && index === 1) return reply({ content: '', tool_calls: [{ id: 'try-write', type: 'function',
       function: { name: 'add_todo', arguments: JSON.stringify({ title: '不能写入' }) } }] });
@@ -100,6 +114,7 @@ window.fetch = async (resource, options = {}) => {
   if (path.endsWith('/study/check-schedule')) {
     checks++;
     const draft = JSON.parse(options.body);
+    if (mode === 'gap') return Response.json({ connected: true, conflicts: [], events: [] });
     const overlapping = draft.items[0]?.time.startsWith('13:00');
     const conflict = overlapping || draft.items[0]?.time === '10:30–11:30';
     const changed = mode === 'overlap-race' && checks >= 2;
@@ -109,6 +124,7 @@ window.fetch = async (resource, options = {}) => {
       overlap_approval: overlapping && draft.overlap_reason ? (changed ? 'b' : 'a').repeat(64) : null });
   }
   if (path.endsWith('/study/calendar')) {
+    if (mode === 'gap') return Response.json({ connected: true, courses: [], events: [] });
     const course = { id: 'c'.repeat(32), version: 1, title: '测试课程', start_date: date, start_time: '10:10', end_time: '12:00', place: '待定', recurrence: { freq: 'weekly', weekdays: [0] } };
     return Response.json({ connected: true, courses: [course], revision: 1,
       events: [{ id: course.id, version: 1, date, original_date: date, title: '测试课程', start_time: '10:10', end_time: '12:00', place: '待定' }] });
@@ -134,25 +150,25 @@ async function test(name, scenario, run) {
     await wait(() => chat.config?.configured);
     await run();
     assert(!document.querySelector('.sheet'), '安排仍弹出阻断对话的弹窗');
-    assert(writes === (['save', 'overlap-save', 'overlap-race'].includes(mode) ? 1 : 0), '产生了非预期写入');
+    assert(writes === (['gap', 'quick-todo'].includes(mode) ? 2 : ['save', 'overlap-save', 'overlap-race'].includes(mode) ? 1 : 0), '产生了非预期写入');
     results.push(true); line.textContent = '通过 · ' + name;
   } catch (error) { results.push(false); line.textContent = '失败 · ' + name + '：' + error.message; line.className = 'fail'; }
 }
 const card = () => document.querySelector('.schedule-draft');
-const save = () => card().querySelector('button').click();
+const save = () => card().querySelector('.draft-actions .btn.action').click();
 
-await test('快捷问题只填草稿，取消替换后保留原文', 'inline', async () => {
+await test('一点提问只发快捷问题，保留手写草稿，重复点击不会多发', 'followups', async () => {
   const choices = document.querySelectorAll('.assistant-intents button');
   const input = document.querySelector('.assistant-input');
   assert(choices.length === 4);
-  choices[0].click();
-  assert(input.value.includes('安排表') && chat.draft === input.value);
-  const before = input.value;
-  choices[1].click();
-  await wait(() => document.querySelector('.sheet'));
-  document.querySelector('.sheet button[aria-label="关闭"]').click();
-  await wait(() => !document.querySelector('.sheet'));
-  assert(before === input.value && chat.draft === before && posts.length === 0);
+  input.value = '另一条还没写完的问题';
+  input.dispatchEvent(new Event('input'));
+  choices[2].click();
+  choices[2].click();
+  await wait(() => !chat.busy && document.querySelector('blockquote'));
+  assert(posts.length === 1 && posts[0].messages[0].intent === 'followups');
+  assert(!JSON.stringify(posts[0]).includes(input.value) && chat.draft === input.value && input.value === '另一条还没写完的问题');
+  assert(document.querySelector('.assistant-message--user').textContent === '跟进回复' && !document.querySelector('.sheet'));
 });
 const findButton = (node, text) => [...node.querySelectorAll('button')].find(button => button.textContent === text);
 const inputText = value => {
@@ -161,8 +177,7 @@ const inputText = value => {
 };
 await test('快捷排今天成功后直接展示表格，省去第二次模型确认', 'inline', async () => {
   document.querySelector('.assistant-intents button').click();
-  findButton(document, '发送').click();
-  await wait(() => !chat.busy && card() && !card().querySelector('button').disabled);
+  await wait(() => !chat.busy && card() && !card().querySelector('.draft-actions .btn.action').disabled);
   assert(posts.length === 1 && posts[0].messages[0].intent === 'plan');
   assert(chat.messages.at(-1).role === 'assistant' && !document.querySelector('.assistant-message--assistant'));
   assert(!card().querySelector('.draft-state').hidden);
@@ -170,12 +185,12 @@ await test('快捷排今天成功后直接展示表格，省去第二次模型�
 await test('先做什么启用只读，工具越权时网页也会拦截，能在本轮结束后切换权限', 'read-only', async () => {
   document.querySelectorAll('.assistant-intents button')[1].click();
   assert(chat.readOnly);
-  findButton(document, '发送').click();
   assert(!document.querySelector('.assistant-input').value);
   await wait(() => !chat.busy && posts.length === 2);
   const last = posts[0].messages.at(-1);
   assert(last.read_only && last.intent === 'priorities');
   assert(posts[1].final_only && JSON.parse(posts[1].messages.at(-1).content).error.includes('只读'));
+  inputText('下一条请求');
   const menu = document.querySelector('.assistant-composer .choice-menu__button');
   await wait(() => !menu.disabled);
   menu.click();
@@ -184,24 +199,78 @@ await test('先做什么启用只读，工具越权时网页也会拦截，能�
 });
 await test('跟进回复会单独显示每句草稿，选常用问题可以改问本周进展', 'followups', async () => {
   document.querySelectorAll('.assistant-intents button')[2].click();
-  findButton(document, '发送').click();
   await wait(() => document.querySelector('blockquote button'));
   assert(posts[0].messages[0].intent === 'followups' && posts[0].messages[0].read_only);
+  assert(!document.querySelector('.answer-tools'), '跟进草稿只保留每条消息的复制入口');
   assert(document.querySelector('blockquote span').textContent === '想请你确认一下样稿，今天方便看吗？');
-  findButton(document, '常用问题').click();
-  document.querySelectorAll('.sheet .assistant-intents button')[3].click();
-  assert(chat.readOnly && chat.intent === 'weekly' && posts.length === 1);
+  findButton(document, '回顾一周').click();
+  await wait(() => !chat.busy && posts.length === 2);
+  assert(chat.readOnly && posts[1].messages.at(-1).intent === 'weekly');
+});
+await test('单句直接记为待办，双击不重复，撤销后清单恢复', 'quick-todo', async () => {
+  await sendChat('建议做什么');
+  await wait(() => findButton(document, '记待办'));
+  const add = findButton(document, '记待办');
+  add.click(); add.click();
+  await wait(() => repo.listTodos().length === 1 && findButton(document, '撤销'));
+  assert(repo.listTodos()[0].title === '整理最新样稿' && writes === 1);
+  findButton(document, '撤销').click();
+  await wait(() => !repo.listTodos().length && writes === 2);
+});
+await test('选空档直接问，只排入选定时段，撤销保留已排的其他安排', 'gap', async () => {
+  const today = ymd();
+  snapshot.todos = [{ id: 18, thread_id: null, title: '核对样稿', done: false, created_at: '2030-01-01T00:00:00Z' }];
+  const original = { time: '00:00–00:01', text: '样例安排', done: true };
+  snapshot.schedules = [{ id: 19, title: '样例表', date: today, created_at: '2030-01-01T00:00:00Z',
+    updated_at: '2030-01-01T00:00:00Z', items: [original] }];
+  try {
+    revision++;
+    await repo.load();
+    await wait(() => document.querySelector('.today-gap'));
+    document.querySelector('.today-gap').click();
+    const dialog = document.querySelector('.sheet');
+    const last = dialog.querySelector('.chat-choice:last-child');
+    last.click();
+    await wait(() => !chat.busy && document.querySelector('.answer-plan'));
+    const question = posts[0].messages[0];
+    assert(posts.length === 1 && question.read_only && question.intent === 'gap');
+    const action = document.querySelector('.answer-plan');
+    const time = action.textContent.replace('排入 ', '');
+    assert(question.content.includes(time) && time.endsWith('24:00') && !writes);
+    action.click();
+    await wait(() => repo.scheduleOn(today).items.length === 2 && findButton(document, '撤销'));
+    const rows = repo.scheduleOn(today).items;
+    assert(rows[0].done && rows[1].time === time && rows[1].todo_id === 18 && posts.length === 1);
+    findButton(document, '撤销').click();
+    await wait(() => writes === 2 && repo.scheduleOn(today).items.length === 1);
+    assert(repo.scheduleOn(today).items[0].done && repo.scheduleOn(today).items[0].text === original.text);
+  } finally { snapshot.todos = []; }
+});
+await test('空档后来有安排，点原建议不会覆盖新记录', 'slot-taken', async () => {
+  const today = ymd();
+  const task = { id: 18, thread_id: null, title: '核对样稿', done: false, created_at: '2030-01-01T00:00:00Z' };
+  const action = scheduleSlotAction({ date: today, start: 1439, end: 1440 }, task);
+  document.getElementById('app').append(action);
+  snapshot.todos = [task];
+  snapshot.schedules = [{ id: 19, title: '已排满', date: today, created_at: '2030-01-01T00:00:00Z',
+    updated_at: '2030-01-01T00:00:00Z', items: [{ time: '23:59–24:00', text: '保留的安排', done: false }] }];
+  try {
+    revision++;
+    action.click();
+    await wait(() => document.querySelector('.toast-wrap')?.textContent.includes('空档有变化'));
+    assert(!writes && repo.scheduleOn(today).items[0].text === '保留的安排');
+  } finally { snapshot.todos = []; }
 });
 await test('替换前列出会被移除的已保存内容，取消后不影响原表', 'inline', async () => {
   snapshot.schedules = [{ ...plan('15:00–16:00', '保留任务'), id: 9, created_at: '2030-02-01T00:00:00Z',
     updated_at: '2030-02-02T00:00:00Z', items: [{ time: '15:00–16:00', text: '保留任务', done: false }] }];
   revision++;
-  await sendChat('重排今天'); await wait(() => card() && !card().querySelector('button').disabled);
+  await sendChat('重排今天'); await wait(() => card() && !card().querySelector('.draft-actions .btn.action').disabled);
   assert(card().querySelector('.draft-warning').textContent.includes('保留任务'));
   save(); await wait(() => document.querySelector('.sheet'));
   assert(document.querySelector('.sheet').textContent.includes('15:00–16:00 保留任务'));
   findButton(document.querySelector('.sheet'), '取消').click();
-  await wait(() => !document.querySelector('.sheet') && !card().querySelector('button').disabled);
+  await wait(() => !document.querySelector('.sheet') && !card().querySelector('.draft-actions .btn.action').disabled);
   assert(!writes && repo.scheduleOn(date).items[0].text === '保留任务');
 });
 await test('回复里的旧收件箱链接直接定位随手待办，失效链接不能点，原始内容不会解析成 HTML', 'links', async () => {
@@ -218,22 +287,23 @@ await test('回复里的旧收件箱链接直接定位随手待办，失效链�
     assert(text.querySelectorAll('a').length === 2 && text.querySelectorAll('li a')[1].getAttribute('href') === '#/?todo=13');
     assert(!text.querySelector('script') && text.textContent.includes('<script>'));
     findButton(document, '给这几项排时间').click();
-    assert(chat.draft.includes('校对样稿') && chat.draft.includes('归档资料') && chat.readOnly && posts.length === 1);
+    await wait(() => !chat.busy && posts.length === 2);
+    const request = posts[1].messages.at(-1);
+    assert(request.content.includes('校对样稿') && request.content.includes('归档资料') && request.read_only);
+    assert(request.intent === 'plan' && request.source.todos.join() === '12,13');
+    setChatDraft(request.content, { source: request.source });
     inputText(chat.draft + '\n每项半小时。');
     assert(chat.source.todos.join() === '12,13');
     inputText(chat.draft.replace('· 校对样稿\n', ''));
     assert(chat.source.todos.join() === '13');
     inputText('');
     assert(!chat.source);
-    findButton(document, '记成待办').click();
-    document.querySelector('.sheet .chat-choice').click();
-    assert(document.querySelector('.sheet [aria-label="待办内容"]').value === '待办「校对样稿」');
-    closeSheets();
+    assert(!document.querySelector('.answer-tools [aria-label="记成待办"]'));
   } finally { snapshot.todos = []; }
 });
 await test('手动微调可撤销，新对话保留草稿和安排，恢复后继续询问会带上修改后的内容', 'inline', async () => {
-  await sendChat('排一份安排'); await wait(() => card() && !card().querySelector('button').disabled);
-  findButton(card(), '微调').click();
+  await sendChat('排一份安排'); await wait(() => card() && !card().querySelector('.draft-actions .btn.action').disabled);
+  assert(!findButton(card(), '微调') && card().querySelector('.schedule-table__time button.slot-edit'));
   const edit = async value => {
     card().querySelector('button.slot-edit').click();
     const panel = document.querySelector('.sheet');
@@ -257,7 +327,7 @@ await test('手动微调可撤销，新对话保留草稿和安排，恢复后�
   const result = JSON.parse(posts.at(-1).messages.find(row => row.role === 'tool').content);
   assert(result.edited && !result.saved && result.draft.items[0].text === '再次修改的任务');
 });
-await test('从上文发送新问题会跟到最新回复，常用问题仍可以打开', 'long', async () => {
+await test('从上文发送新问题会跟到最新回复，四个常用操作保持直接可点', 'long', async () => {
   inputText('第一条问题'); findButton(document, '发送').click();
   await wait(() => document.querySelector('.answer-tools'));
   window.scrollTo(0, 0);
@@ -265,9 +335,8 @@ await test('从上文发送新问题会跟到最新回复，常用问题仍可�
   inputText('下一条问题'); findButton(document, '发送').click();
   await wait(() => document.querySelectorAll('.answer-tools').length === 2);
   assert(document.querySelector('.assistant-message:last-child').getBoundingClientRect().bottom <= window.innerHeight);
-  findButton(document, '常用问题').click();
-  assert(document.querySelectorAll('.sheet .assistant-intents button').length === 4);
-  closeSheets();
+  assert(document.querySelectorAll('.assistant-dock .assistant-intents button').length === 4);
+  assert(!document.querySelector('.sheet'));
 });
 await test('长对话只裁掉完整旧轮次，保留当前工具调用及其结果', 'legacy', async () => {
   const history = Array.from({ length: 100 }, (_, i) => [{ role: 'user', content: String(i) },
@@ -317,18 +386,18 @@ await test('自动调整仍不能删课表来消除冲突', 'blocked', async () 
   await sendChat('排一张表'); assert(posts.length === 3 && posts.at(-1).final_only && !card());
 });
 await test('满意后再保存，固定课表只展示、不重复写入', 'save', async () => {
-  await sendChat('安排今天'); await wait(() => !!card() && !card().querySelector('button').disabled);
+  await sendChat('安排今天'); await wait(() => !!card() && !card().querySelector('.draft-actions .btn.action').disabled);
   save(); await wait(() => card()?.dataset.saved === 'true');
   assert(snapshot.schedules[0].items.length === 1 && card().textContent.includes('已保存'));
 });
 await test('指定重叠与学习节奏可保存并保持原课表', 'overlap-save', async () => {
-  await sendChat('明确在值班中刷词'); await wait(() => !!card() && !card().querySelector('button').disabled);
+  await sendChat('明确在值班中刷词'); await wait(() => !!card() && !card().querySelector('.draft-actions .btn.action').disabled);
   save(); await wait(() => card()?.dataset.saved === 'true');
   const item = snapshot.schedules[0];
   assert(item.overlap_approval === 'a'.repeat(64) && item.items[0].focus.work_minutes === 60);
 });
 await test('保存前课表变化会更新这张表并要求再核对一次', 'overlap-race', async () => {
-  await sendChat('值班期间刷词'); await wait(() => !!card() && !card().querySelector('button').disabled);
+  await sendChat('值班期间刷词'); await wait(() => !!card() && !card().querySelector('.draft-actions .btn.action').disabled);
   save(); await wait(() => card()?.querySelector('.form-error').textContent.includes('课表刚有变化'));
   assert(writes === 0 && card().textContent.includes('刚更新的值班'));
   save(); await wait(() => card()?.dataset.saved === 'true');
@@ -370,7 +439,7 @@ await test('先排今天再排明天：两天的草案各留一张，今天那�
   let cards = [...document.querySelectorAll('.schedule-draft')];
   assert(cards[0].textContent.includes('2030-02-04') && cards[0].textContent.includes('测试任务'), '今天的草案不见了');
   assert(cards[1].textContent.includes('2030-02-05') && cards[1].textContent.includes('明天任务'));
-  await wait(() => !cards[0].querySelector('button').disabled);
+  await wait(() => !cards[0].querySelector('.draft-actions .btn.action').disabled);
   assert(cards[0].dataset.saved === 'false', '今天的草案应仍可保存');
   await sendChat('今天改一下'); await wait(() => document.querySelector('.schedule-draft:last-of-type')?.textContent.includes('改过的今天任务'));
   cards = [...document.querySelectorAll('.schedule-draft')];

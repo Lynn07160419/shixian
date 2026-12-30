@@ -32,6 +32,12 @@ DB="$R/var/lib/shixian-sync/records.sqlite3"
 # 同步服务（shixian-sync）读取的文件。自习桥接服务的文件另有服务在用，这里只比对、不更新。
 SVC_FILES=(sync_server.py assistant_service.py study_client.py schedule_math.py assistant-tools.json
   skills/daily-planning/SKILL.md skills/rest-and-meals/SKILL.md skills/SOURCES.md skills/LICENSES.md)
+# 可选的个人表情与程序一起校验和备份，始终放在登录接口后面，不进入静态站点。
+for sticker in server/stickers/*; do
+  if [[ -f "$sticker" && ! -L "$sticker" && "$sticker" =~ ^server/stickers/[a-z][a-z0-9_-]{0,31}\.(png|jpg|webp)$ ]]; then
+    SVC_FILES+=("${sticker#server/}")
+  fi
+done
 BRIDGE_FILES=(study_gateway.py classroom_query.py classroom_query.mjs)
 # 重启和查看服务状态的命令；本地演练时换成假的。状态命令在服务正常时输出主进程号。
 SVC_RESTART=${SHIXIAN_SVC_RESTART:-systemctl restart shixian-sync}
@@ -136,7 +142,7 @@ else
     fi
   fi
   # 公开仓库只放项目文件：数据库、密钥、配置、备份、日志和只留本机的资料一律不推。
-  risky=$(git -c core.quotepath=off diff --name-only origin/main..HEAD | grep -E '\.(sqlite3?|db|key|pem|p12|env|log)$|(^|/)\.env|(^|/)(account|assistant|study)\.json$|备份|旧记录|server-login|^docs/(deploy-logs|test-artifacts)/|^docs/(体验与美化讲解|需求偏好与核查记录|事线对话记录|课表数据)' || true)
+  risky=$(git -c core.quotepath=off diff --name-only origin/main..HEAD | grep -E '\.(sqlite3?|db|key|pem|p12|env|log)$|(^|/)\.env|(^|/)(account|assistant|study)\.json$|^server/stickers/|备份|旧记录|server-login|^docs/(deploy-logs|test-artifacts)/|^docs/(体验与美化讲解|需求偏好与核查记录|事线对话记录|课表数据)' || true)
   [ -z "$risky" ] || fail "这些文件不该推到公开仓库，没有推送：$(echo "$risky" | tr '\n' ' ')"
   echo "要推送的提交只含项目文件："
   git diff --stat origin/main..HEAD | tail -1 | sed 's/^/  /'

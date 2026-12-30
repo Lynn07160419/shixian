@@ -45,7 +45,7 @@ export function render({ query = new URLSearchParams() } = {}) {
   const heading = el('h1');
   const add = el('button', { class: 'btn action', 'aria-haspopup': 'dialog', onClick: () => edit() }, ['添加安排']);
   const arrange = el('button', { class: 'text-link', onClick: () => askAssistant(
-    `${repo.scheduleOn(date) ? '帮我调整' : '帮我拟定'} ${date} 的安排表。`,
+    `${repo.scheduleOn(date) ? '帮我调整' : '帮我拟定'} ${date} 的安排表。`, { intent: 'plan' },
   ) }, ['和 AI 安排']);
   const busy = el('section', { class: 'schedule-busy', role: 'status', hidden: true });
   const body = el('div');
@@ -97,7 +97,10 @@ export function render({ query = new URLSearchParams() } = {}) {
       week.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
     }));
     const schedule = repo.scheduleOn(date);
-    heading.textContent = schedule?.title || (date === ymd() ? '今天的安排' : '当天安排');
+    const name = schedule?.title;
+    const automatic = !name || [`${dayName(date)}的安排`, '今天的安排', '当天安排', '全天安排', `${date} 的安排`].includes(name);
+    heading.textContent = automatic ? dayName(date) : name;
+    heading.classList.toggle('visually-hidden', automatic);
     del.hidden = !schedule;
     overlap.hidden = !schedule?.overlap_approval;
     overlap.textContent = schedule?.overlap_approval ? `已保留重叠安排。${schedule.overlap_reason}` : '';

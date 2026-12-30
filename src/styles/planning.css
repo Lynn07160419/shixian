@@ -14,8 +14,8 @@
 .schedule-dates .choice-menu__button { font-variant-numeric: tabular-nums; }
 .day-actions { margin-left: auto; gap: 4px; }
 .day-actions .text-link { min-height: 44px; padding-inline: 6px; }
-.jump-date, .week-switch, .slot-edit { display: inline-grid; place-items: center; color: var(--ink-2); cursor: pointer; width: 40px; height: 44px; border-radius: 8px; }
-:is(.jump-date, .week-switch, .slot-edit):hover { color: var(--accent); background: var(--surface-3); }
+.jump-date, .week-switch { display: inline-grid; place-items: center; color: var(--ink-2); cursor: pointer; width: 40px; height: 44px; border-radius: 8px; }
+:is(.jump-date, .week-switch):hover { color: var(--accent); background: var(--surface-3); }
 .jump-date { position: relative; overflow: hidden; }
 .jump-date input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
 .jump-date input::-webkit-calendar-picker-indicator { cursor: pointer; position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -29,8 +29,17 @@
 .schedule-table tr[data-now=true] { background: var(--accent-soft); }
 .schedule-page .schedule-table tr[data-now=true] td:first-child { padding-left: 6px; }
 .schedule-page .schedule-table tr[data-fixed=true] .schedule-task__head { padding-left: 0; }
-.slot-edit { flex: none; margin-block: -10px; }
-.slot-edit .glyph { width: 16px; }
+.slot-edit {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-block: -10px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.slot-edit:hover { color: var(--accent-ink); }
 .day-empty { margin-block: 22px; }
 .day-due { margin-block: 26px 10px; }
 .day-due h2 { font-weight: 600; margin-bottom: 8px; }
@@ -70,7 +79,6 @@
   .schedule-page .schedule-table th:first-child { width: 112px; }
   .schedule-page .schedule-table .schedule-table__time { padding-right: 6px !important; }
   .schedule-page .schedule-table__item { gap: 8px; }
-  .slot-edit { width: 32px; margin-right: -5px; }
   .task-row.todo { gap: 10px; }
   .task-plan .glyph { display: none; }
   .schedule-page .topbar .btn { padding-inline: 6px; }

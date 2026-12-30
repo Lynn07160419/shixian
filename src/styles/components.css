@@ -97,7 +97,7 @@ textarea.field { resize: vertical; min-height: 96px; }
 .segmented button:hover { background: var(--surface-2); }
 .segmented button[aria-pressed="true"] {
   background: var(--accent);
-  color: #F7F7F2;
+  color: var(--on-accent);
 }
 
 .tag {
@@ -304,7 +304,7 @@ textarea.field { resize: vertical; min-height: 96px; }
 .todo[data-done="true"] .todo__box {
   background: var(--accent);
   border-color: var(--accent);
-  color: #F7F7F2;
+  color: var(--on-accent);
 }
 .todo__box svg { width: 10px; height: 10px; }
 
@@ -498,7 +498,7 @@ button.todo__text:focus-visible {
 .scrim {
   position: fixed;
   inset: 0;
-  background: rgba(27, 29, 25, .34);
+  background: rgba(16, 58, 29, .34);
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
   animation: fade .16s ease;
@@ -586,7 +586,7 @@ button.todo__text:focus-visible {
 .pick-row[aria-pressed="true"] .pick-row__mark {
   background: var(--accent);
   border-color: var(--accent);
-  color: #F7F7F2;
+  color: var(--on-accent);
 }
 .pick-row__mark svg { width: 10px; height: 10px; }
 /* 删除是这一列里唯一不可逆的，颜色上要和人分开 */
@@ -616,15 +616,17 @@ button.todo__text:focus-visible {
   gap: 10px;
   padding: 8px 13px;
   border-radius: var(--r-sm);
-  background: #24261F;
-  color: #F1F1E9;
+  background: var(--toast);
+  color: var(--on-accent);
   box-shadow: var(--shadow);
   animation: toastin .2s ease;
   pointer-events: auto;
 }
 .toast button {
-  color: #A9C0B4;
-  color: var(--accent);
+  color: var(--toast-action);
+  min-width: 44px;
+  min-height: 44px;
+  margin-block: -7px;
   flex: none;
   white-space: nowrap;
 }
@@ -992,7 +994,7 @@ button.todo__text:focus-visible {
 /* ── 完成待办的那一下 ─────────────────────────────────────────
    保存成功后先让方块填满、对勾画出来、文字划掉，约 0.4 秒后再收进「已完成」。
    这样手上的动作有了回应，也看得清是哪一条被勾掉了。 */
-.todo__box[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: #F7F7F2; }
+.todo__box[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .is-completing .todo__box { animation: todo-pop .32s cubic-bezier(.3, 1.4, .5, 1); }
 .is-completing .todo__box svg path { stroke-dasharray: 24; stroke-dashoffset: 24; animation: todo-tick .26s .06s ease-out forwards; }
 .is-completing :is(.todo__text, .work-todo__text) {
@@ -1079,7 +1081,7 @@ kbd {
    整个弹层画一圈焦点框没有意义，反而像出了错。 */
 .sheet:focus-visible { outline: none; }
 
-.btn.action, .sheet__foot .btn--primary, .assistant-composer__bar button[type="submit"] {
+.btn.action, .sheet__foot .btn--primary, .assistant-composer button[type="submit"] {
   color: var(--accent);
   font-weight: 600;
   min-height: 44px;
@@ -1099,7 +1101,7 @@ kbd {
 .todo-owner, .slot-binding { margin-top: 6px; display: flex; width: 100%; align-items: center; gap: 8px; color: var(--ink-2); text-align: left; min-height: 42px; }
 .todo-owner span:nth-of-type(2), .slot-binding span:not(.glyph) { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--accent); }
 .slot-binding button { flex: none; }
-.todo__box, .schedule-check { border-color: #92a9a0; border-radius: 6px; }
+.todo__box, .schedule-check { border-color: #79a780; border-radius: 6px; }
 .date-suggestion { color: var(--accent); background: var(--accent-soft); padding: 4px 10px; margin-block: 3px; border-radius: var(--r-sm); }
 .compose__options .glyph { width: 16px; height: 16px; }
 .compose__options .chip-add { display: inline-flex; align-items: center; gap: 5px; }

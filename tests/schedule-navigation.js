@@ -6,7 +6,7 @@ const exact=(selector,text)=>[...doc().querySelectorAll(selector)].find(node=>no
 const hash=()=>frame.contentWindow.location.hash;
 async function open(route,query=''){
  const nonce=crypto.randomUUID();frame.src='./schedule-navigation-fixture.html?run='+nonce+'&'+query+'#'+route;
- await wait(()=>frame.contentWindow.location.search.includes(nonce)&&doc()?.documentElement.dataset.fixture==='ready');
+ await wait(()=>frame.contentWindow.location.search.includes(nonce)&&doc()?.documentElement?.dataset.fixture==='ready');
 }
 async function check(name,run){const li=document.createElement('li');document.querySelector('#results').append(li);try{const detail=await run();results.push({name,pass:true,detail});li.className='pass';li.textContent='通过 · '+name+(detail?' · '+detail:'');}catch(error){results.push({name,pass:false,error:error.message});li.className='fail';li.textContent='不顺 · '+name+' · '+error.message;}}
 const assert=(value,message)=>{if(!value)throw Error(message);};

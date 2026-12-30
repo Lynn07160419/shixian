@@ -2,7 +2,7 @@ import { el, glyph } from '../dom.js';
 import { followLink, entryPath, todoPath } from '../router.js';
 import * as repo from '../repo.js';
 import { sheet, toast } from '../ui.js';
-import { newTodoDialog } from './todo-list.js';
+import { scheduleSlotAction, rememberTodo } from './assistant-shortcuts.js';
 import { scheduleQuestion } from './ask.js';
 
 const internal = /^\/(?:thread\/\d+(?:\/(?:records|todos))?|inbox|tasks|search|settings|schedules|timetable)?(?:\?[\w%=&:.-]*)?$/;
@@ -88,12 +88,12 @@ export function richText(text, key = 'assistant') {
 }
 
 function addFromAnswer(text) {
-  const lines = [...text.querySelectorAll('p, li')].map(row => row.textContent.trim()).filter(Boolean);
-  const create = content => newTodoDialog(() => document.dispatchEvent(new Event('shixian:records-saved')), null, { content });
-  if (lines.length < 2) return create(lines[0] || text.textContent);
-  const dialog = sheet({ title: '把哪一句记成待办？' });
+  const lines = [...text.querySelectorAll('p, li, blockquote > span')].map(row => row.textContent.trim()).filter(Boolean);
+  if (lines.length < 2) return rememberTodo(lines[0] || text.textContent);
+  const dialog = sheet({ title: '记哪一条？' });
   for (const value of lines) dialog.body.append(el('button', { class: 'chat-choice', onClick: () => {
-    dialog.close(); create(value);
+    dialog.close();
+    rememberTodo(value);
   } }, [el('span', { text: value })]));
 }
 
@@ -108,13 +108,18 @@ async function copyAnswer(node) {
   }
 }
 
-export function answerTools(text, prepare) {
+export function answerTools(text, ask, question) {
+  if (question?.intent === 'followups' && text.querySelector('blockquote button')) return null;
   const copy = el('button', { title: '复制回复', 'aria-label': '复制回复', onClick: () => copyAnswer(text) }, [glyph('copy')]);
-  const asTodo = el('button', { title: '记成待办', 'aria-label': '记成待办', 'aria-haspopup': 'dialog', onClick: () => addFromAnswer(text) },
-    [glyph('plus'), el('span', { class: 'visually-hidden', text: '记成待办' })]);
   const ids = new Set([...text.querySelectorAll('[data-linked-todo]')].map(a => a.dataset.linkedTodo));
   const tasks = [...ids].map(id => repo.getTodo(id)).filter(todo => todo && !todo.done && repo.getThread(todo.thread_id)?.status !== 'done');
-  const schedule = tasks.length ? el('button', { class: 'answer-plan', text: tasks.length > 1 ? '给这几项排时间' : '排时间',
-    onClick: () => prepare(scheduleQuestion(tasks), '', { todos: tasks.map(row => row.id) }) }) : null;
-  return el('div', { class: 'answer-tools' }, [copy, asTodo, schedule]);
+  const slot = question?.source?.slot;
+  const plan = tasks.length > 1 ? '给这几项排时间' : '排时间';
+  const action = slot ? tasks.length === 1 ? scheduleSlotAction(slot, tasks[0]) : null
+    : tasks.length ? el('button', { class: 'answer-plan', text: plan,
+      onClick: () => ask(scheduleQuestion(tasks), { intent: 'plan',
+        label: tasks.length === 1 ? `安排「${tasks[0].title}」` : `给这 ${tasks.length} 项排时间`,
+        source: { todos: tasks.map(row => row.id) } }) })
+    : el('button', { text: '记待办', 'aria-label': '记成待办', onClick: () => addFromAnswer(text) });
+  return el('div', { class: 'answer-tools' }, [action, copy]);
 }

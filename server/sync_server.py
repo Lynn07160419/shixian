@@ -359,6 +359,7 @@ def digest_token(token):
 
 
 class Handler(BaseHTTPRequestHandler):
+    sticker_dir = Path(__file__).parent / 'stickers'
     server_version = "Shixian"
     sys_version = ""
     timeout = 20
@@ -514,6 +515,27 @@ class Handler(BaseHTTPRequestHandler):
             if self.command != "GET":
                 raise RequestError(405, "method")
             self.stream_revisions(self.require_session())
+            return
+        if path.startswith(API + 'assistant/stickers/'):
+            self.require_session()
+            if self.command != 'GET':
+                raise RequestError(405, 'method')
+            name = path[len(API + 'assistant/stickers/'):]
+            if not re.fullmatch(r'[a-z][a-z0-9_-]{0,31}\.(png|jpg|webp)', name):
+                raise RequestError(404, 'not_found')
+            sticker = self.sticker_dir / name
+            if not sticker.is_file() or sticker.is_symlink():
+                raise RequestError(404, 'not_found')
+            data = sticker.read_bytes()
+            self.send_response(200)
+            self.send_header('Content-Type', {'.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp'}[sticker.suffix])
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Cache-Control', 'private, no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            for cookie in getattr(self, '_auth_cookies', []):
+                self.send_header('Set-Cookie', cookie)
+            self.end_headers()
+            self.wfile.write(data)
             return
         if path == API + "assistant":
             self.require_session()

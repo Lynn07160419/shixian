@@ -1,6 +1,7 @@
 /** 顶部栏。 */
 
 import { el } from '../dom.js';
+import { companion } from './companion.js';
 import { followLink, back as goBack } from '../router.js';
 import * as repo from '../repo.js';
 import { sharedMode } from '../sync.js';
@@ -38,8 +39,11 @@ export function homeNav() {
   }, [el('span', { text: label }), extra]);
   const badge = el('span', { class: 'home-nav__count', 'aria-hidden': 'true' });
   const inbox = link('收件箱', '/inbox', badge);
+  const assistant = sharedMode ? link('助手', '/assistant') : null;
+  const buddy = assistant && companion();
+  if (buddy) assistant.prepend(buddy);
   const node = el('nav', { class: 'home-nav', 'aria-label': '首页导航' }, [
-    sharedMode ? link('对话', '/assistant') : null,
+    assistant,
     link('搜索', '/search'), inbox,
     link(sharedMode ? '设置' : '设置与备份', '/settings'),
   ]);

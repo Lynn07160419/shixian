@@ -99,6 +99,9 @@ class AssistantTests(unittest.TestCase):
         }
         context = workspace(snapshot, now=now, intent='priorities')
         self.assertEqual(context["today_todo_ids"], [3, 1])
+        gap = workspace(snapshot, now=now, intent='gap')
+        self.assertEqual(gap["today_todo_ids"], [3, 1])
+        self.assertEqual(gap["open_todos"], context["open_todos"])
         self.assertEqual([todo["link"] for todo in context["open_todos"]], ["#/thread/1/todos?todo=3", "#/?todo=1"])
         self.assertEqual([item["link"] for item in context["recent_entries"]], ["#/thread/1/records?entry=2"])
         self.assertEqual([thread["id"] for thread in context["threads"]], [1])

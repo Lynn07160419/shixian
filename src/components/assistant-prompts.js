@@ -1,5 +1,6 @@
 import { el, glyph } from '../dom.js';
-import { sheet, confirmDialog } from '../ui.js';
+import { companion } from './companion.js';
+import { sheet, confirmDialog, toast } from '../ui.js';
 import { followLink } from '../router.js';
 import { remainingGaps } from '../planning.js';
 import { ymd, momentLabel } from '../format.js';
@@ -15,22 +16,17 @@ const questions = [
   ['回顾一周', '回顾近七天的进展和待办。', 'weekly'],
 ];
 
-function shortcuts(prepare) {
+function shortcuts(ask) {
   return el('div', { class: 'assistant-intents' }, questions.map(([title, prompt, intent]) =>
-    el('button', { type: 'button', text: title, onClick: () => prepare(prompt, intent) })));
-}
-
-export function showQuestions(prepare) {
-  const dialog = sheet({ title: '常用问题' });
-  dialog.body.append(shortcuts((...args) => { dialog.close(); prepare(...args); }));
+    el('button', { type: 'button', text: title, onClick: () => ask(prompt, { intent, label: title }) })));
 }
 
 export function showHistory(resume) {
-  const dialog = sheet({ title: '最近对话', description: '本标签页最近 8 段' });
+  const dialog = sheet({ title: '最近对话' });
   for (const item of recentChats) {
     const first = item.messages.find(row => row.role === 'user');
     const last = item.messages.findLast(row => row.role === 'user');
-    const title = first?.content || item.draft;
+    const title = first?.label || first?.content || item.draft;
     const meta = [momentLabel(last?.sent_at), item.draft.trim() ? '草稿' : ''].filter(Boolean).join(' · ');
     const open = el('button', { class: 'chat-history__open', onClick: () => { dialog.close(); resume(item); } }, [
       el('span', { text: title }), meta ? el('span', { class: 'muted', text: meta }) : null,
@@ -47,7 +43,7 @@ export function showHistory(resume) {
 
 const spanLabel = (a, b) => `${timeOfDay(a)}–${timeOfDay(b)}`;
 
-function showGaps(gaps, prepare) {
+function showGaps(gaps, date, ask) {
   const dialog = sheet({ title: '今天的空档' });
   const filters = el('div', { class: 'gap-filter' });
   const list = el('div', { 'aria-live': 'polite' });
@@ -65,8 +61,16 @@ function showGaps(gaps, prepare) {
       const time = spanLabel(start, end);
       list.append(el('button', { class: 'chat-choice', onClick: () => {
         dialog.close();
-        const duration = minutes ? ` 中的 ${minutes} 分钟` : '';
-        prepare(`今天 ${time}${duration} 适合做哪件待办？`);
+        const now = new Date();
+        const from = Math.max(start, now.getHours() * 60 + now.getMinutes());
+        if (ymd(now) !== date || end - from < (minutes || 1)) {
+          toast('这段时间已不够用，请重新选择。');
+          return;
+        }
+        const to = minutes ? from + minutes : end;
+        const when = spanLabel(from, to);
+        ask(`今天 ${when} 适合做哪件待办？`, { intent: 'gap', label: `${when} 做什么？`,
+          source: { slot: { date, start: from, end: to } } });
       } }, [el('span', { text: time }), el('span', { class: 'muted', text: `${end - start} 分钟` })]));
     }
     if (!list.children.length) list.append(el('p', { class: 'muted', text: `今天没有连续 ${minutes} 分钟的空档。` }));
@@ -74,10 +78,10 @@ function showGaps(gaps, prepare) {
   choose(filters.firstChild, 0);
 }
 
-export function welcomePanel(prepare, signal) {
+export function welcomePanel(ask, signal) {
   const summary = el('div', { class: 'assistant-today' });
-  const start = shortcuts(prepare);
-  const node = el('div', { class: 'assistant-welcome' }, [summary, start]);
+  const start = shortcuts(ask);
+  const node = el('div', { class: 'assistant-welcome' }, [companion({ changeable: true }), summary, start]);
   let ticket = 0;
   function update() {
     if (node.hidden || signal.aborted) return;
@@ -97,7 +101,7 @@ export function welcomePanel(prepare, signal) {
       if (!gaps.length) { schedule.textContent = '今天已排满'; return; }
       const [a, b] = gaps[0];
       const button = el('button', { class: 'today-gap', 'aria-haspopup': 'dialog', title: '查看全部空档',
-        onClick: () => showGaps(gaps, prepare) }, [`${spanLabel(a, b)} 有空`]);
+        onClick: () => showGaps(gaps, today, ask) }, [`${spanLabel(a, b)} 有空`]);
       schedule.replaceWith(button);
     }).catch(() => { /* 读取失败时保留去安排表的入口。 */ });
   }

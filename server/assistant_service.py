@@ -291,7 +291,7 @@ def available_time_reply(question, gaps):
 
 
 def workspace(snapshot, *, now=None, intent=None, source=None):
-    priorities = intent == 'priorities'
+    priorities = intent in ('priorities', 'gap')
     now = (now or datetime.now(SHANGHAI)).astimezone(SHANGHAI)
     today = now.date().isoformat()
     threads = snapshot["threads"]
@@ -514,8 +514,8 @@ class Assistant:
         now = datetime.now(SHANGHAI)
         turns = conversation(messages, now=now)
         user = next(msg for msg in reversed(messages) if msg.get('role') == 'user')
-        intent = user.get('intent') if user.get('intent') in ('priorities', 'weekly', 'followups') else None
-        priorities = intent == 'priorities'
+        intent = user.get('intent') if user.get('intent') in ('priorities', 'gap', 'weekly', 'followups') else None
+        priorities = intent in ('priorities', 'gap')
         read_only = user.get('read_only') is True or bool(intent)
         if intent:
             # 快捷提问独立核对现在的候选，不把上一轮的建议当成已确认的任务。
@@ -544,7 +544,7 @@ class Assistant:
         rules = INSTRUCTIONS + '\n\n' + PLANNING_SKILLS + "\n本轮时间基准：" + clock_label(now)
         available = TOOLS
         if read_only:
-            rules += '\n本轮只读。可以查阅和生成待确认的安排草案，不能改写任何记录或课表。用户明确要求执行操作时，提示切换输入框下方的「只读」为「允许操作」再发送。不要声称已经保存。'
+            rules += '\n本轮只读。可以查阅和生成待确认的安排草案，不能改写任何记录或课表。用户明确要求执行操作时，提示切换输入框旁的「只读」为「允许操作」再发送。不要声称已经保存。'
             available = [tool for tool in TOOLS if tool['function']['name'] in READ_TOOLS]
         if intent in ('weekly', 'followups'):
             available = [tool for tool in available if tool['function']['name'] == 'get_records']
@@ -556,7 +556,12 @@ class Assistant:
             rules += ('\nthreads 是所有在等回复的末级事项，已按等待起点排序，recent_entries 每项至多一条最新进展。'
                       '每件事只展示事项链接、从哪天开始等和一句草稿，不另列摘要。'
                       '没有明确联系人时不猜姓名，已有回复迹象时先提醒核对。每条可复制的草稿单独一行，以 > 和空格起头，不加引号。')
-        if priorities:
+        if intent == 'gap':
+            rules += ('\n用户选择了明确的空档。只从 today_todo_ids 选一件适合这个时段的待办。'
+                      '只写一行，待办名称使用原始 link，再写一个能在这段时间做完的具体动作。'
+                      '不列出其他候选，也不提排除的待办。没有合适的就直说，无需排表。')
+            final_only = True
+        elif priorities:
             rules += ('\n本轮从 today_todo_ids 选最多三项。每项一行，标题用待办的 link，后接一个能立即执行的动作。'
                       '动作写在同一行，尽量短于20个字。没有引言、标题、理由和总结。'
                       '旧进展、已完成或指定其他星期几的任务不列入。不要生成表格。')

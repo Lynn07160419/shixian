@@ -23,3 +23,6 @@ study.json
 /tools/concert-import.mjs
 /tools/import-concert.html
 /tools/参与人员暂定.png
+
+# Personal stickers are served to signed-in users only.
+/server/stickers/

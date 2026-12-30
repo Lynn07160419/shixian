@@ -41,7 +41,7 @@ export function render({ query = new URLSearchParams() } = {}) {
     onClick: () => newTodoDialog(changed, filter === 'today' ? ymd() : null) }, ['添加待办']);
   let shown = [];
   const plan = el('button', { class: 'text-link task-plan-filter', text: '帮我排时间',
-    onClick: () => askAssistant(scheduleQuestion(shown), { source: { todos: shown.map(row => row.id) } }) });
+    onClick: () => askAssistant(scheduleQuestion(shown), { intent: 'plan', label: `给这 ${shown.length} 项排时间`, source: { todos: shown.map(row => row.id) } }) });
   const batch = el('button', { class: 'btn btn--sm', text: '批量改期', 'aria-haspopup': 'dialog',
     onClick: () => rescheduleTasks(shown, () => {
       if (page.isConnected) paint();

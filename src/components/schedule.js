@@ -1,4 +1,4 @@
-import { el, glyph } from '../dom.js';
+import { el } from '../dom.js';
 import { confirmDialog } from '../ui.js';
 import { editSlot } from './slot-editor.js';
 import { followLink, todoPath } from '../router.js';
@@ -29,7 +29,7 @@ export function scheduleTable(schedule, { interactive = false, onChange, onEdit,
     const title = path ? el('a', { class: 'schedule-task__title', text: label, href: `#${path}`,
       dataset: { navKey: `schedule:${schedule.id || schedule.date}:${index}` }, onClick: event => followLink(event, path) })
       : el('span', { class: 'schedule-task__title', text: label });
-    // 专注节奏是这一条任务内部的时间说明：小字列在任务名下面，不另成一行、不另带勾选框或链接。
+    // 专注节奏随这一项安排一起勾选。
     const rhythm = item.segments ? el('ol', { class: 'schedule-rhythm', 'aria-label': '专注节奏' }, item.segments.map(segment =>
       el('li', { dataset: { kind: segment.kind, start: String(segment.start), end: String(segment.end) } }, [
         el('span', { class: 'schedule-rhythm__time', text: segment.time }),
@@ -45,12 +45,12 @@ export function scheduleTable(schedule, { interactive = false, onChange, onEdit,
     const edit = onEdit && item.checkable ? el('button', {
       type: 'button', class: 'slot-edit', 'aria-label': `修改安排「${item.text}」`, 'aria-haspopup': 'dialog',
       dataset: { navKey: `slot:${schedule.id}:${index}` }, onClick: () => onEdit(index),
-    }, [glyph('pen')]) : null;
+    }, [item.time || '待安排']) : null;
     body.appendChild(el('tr', { dataset: { done: String(!!done), fixed: String(!!item.fixed), nested: String(!!item.nested),
       cancelled: String(!!item.cancelled), start: String(item.start), end: String(item.end) } }, [
-      el('td', { class: 'schedule-table__time', text: item.time || '待安排' }),
+      el('td', { class: 'schedule-table__time' }, [edit || item.time || '待安排']),
       el('td', {}, [el('div', { class: 'schedule-table__item' }, [checkbox,
-        el('div', { class: 'schedule-task' }, [el('div', { class: 'schedule-task__head' }, [title, tag]), rhythm]), edit])]),
+        el('div', { class: 'schedule-task' }, [el('div', { class: 'schedule-task__head' }, [title, tag]), rhythm])])]),
     ]));
   }
   return el('table', { class: 'schedule-table' }, [
@@ -90,10 +90,7 @@ export function scheduleDraftPreview(draft, { saved = false, basedOn, onSaved, o
   const warning = el('p', { class: 'draft-warning small', hidden: true });
   const error = el('p', { class: 'form-error', role: 'alert' });
   const save = el('button', { class: 'btn action', text: '保存安排', onClick: submit });
-  const adjust = el('button', { class: 'text-link', text: '微调', onClick: () => {
-    editing = !editing; draw(); adjust.focus({ preventScroll: true });
-  } });
-  const add = el('button', { class: 'text-link', onClick: () => edit(-1) }, [glyph('plus'), '加一项']);
+  const add = el('button', { class: 'text-link', onClick: () => edit(-1) }, ['加一项']);
   const undo = el('button', { class: 'text-link', text: '撤销调整', onClick: async () => {
     try { await apply(previous, true); } catch (failure) { error.textContent = failure.message; }
   } });
@@ -101,9 +98,9 @@ export function scheduleDraftPreview(draft, { saved = false, basedOn, onSaved, o
   const open = el('a', { class: 'text-link', href: '#' + path, text: '查看当天安排', onClick: e => followLink(e, path) });
   const check = el('button', { class: 'text-link', text: '重新核对课表', onClick: load });
   node.append(el('div', { class: 'draft-heading' }, [heading, state]), table, note, warning, error,
-    el('div', { class: 'draft-actions' }, [save, adjust, add, undo, open, check]));
+    el('div', { class: 'draft-actions' }, [save, add, undo, open, check]));
   let reviewed = reviews.get(draftKey(draft));
-  let saving = false, busy = false, editing = false, checking = false, previous = null;
+  let saving = false, busy = false, checking = false, previous = null;
   let changes = [];
   const stale = () => !saved && (repo.scheduleOn(draft.date)?.updated_at || null) !== version;
   const asSchedule = () => ({ ...draft, items: draft.items.map(item => ({ ...item, done: false })) });
@@ -121,20 +118,16 @@ export function scheduleDraftPreview(draft, { saved = false, basedOn, onSaved, o
     save.disabled = locked || blocked || !reviewed;
     save.hidden = blocked;
     save.textContent = saving ? '正在处理…' : saved ? '已保存' : reviewed?.overlap_approval ? '按指定时间保存' : '保存安排';
-    adjust.hidden = blocked;
-    adjust.disabled = locked || !reviewed;
-    adjust.setAttribute('aria-pressed', String(editing));
-    adjust.textContent = editing ? '收起编辑' : '微调';
-    add.hidden = !editing || blocked;
+    add.hidden = blocked;
     undo.hidden = !previous || blocked;
-    add.disabled = undo.disabled = locked;
-    for (const button of table.querySelectorAll('.slot-edit')) button.disabled = locked || blocked;
+    add.disabled = undo.disabled = locked || !reviewed;
+    for (const button of table.querySelectorAll('.slot-edit')) button.disabled = locked || blocked || !reviewed;
     warning.hidden = blocked || !changes.length;
     if (!warning.hidden) warning.textContent = `保存后会移除原安排中的 ${changes.length} 项：${changes.map(item => item.text).join('、')}。`;
   }
   function draw() {
     const events = reviewed?.events || [];
-    table.replaceChildren(scheduleTable(asSchedule(), { events, onEdit: editing && !saved ? edit : null }));
+    table.replaceChildren(scheduleTable(asSchedule(), { events, onEdit: !saved && !stale() ? edit : null }));
     const remaining = [...draft.items];
     changes = (repo.scheduleOn(draft.date)?.items || []).filter(old => {
       const index = remaining.findIndex(item => old.todo_id ? item.todo_id === old.todo_id : !item.todo_id && item.text === old.text);
@@ -163,7 +156,7 @@ export function scheduleDraftPreview(draft, { saved = false, basedOn, onSaved, o
     finally { checking = false; sync(); }
   }
   function edit(index) {
-    if (busy || saving || saved || stale()) return;
+    if (busy || saving || checking || !reviewed || saved || stale()) return;
     editSlot({ date: draft.date, index, preview: {
       schedule: asSchedule(), events: reviewed?.events || [],
       apply: items => apply({ ...draft, items: items.map(({ done, ...item }) => item) }),
@@ -207,7 +200,6 @@ export function scheduleDraftPreview(draft, { saved = false, basedOn, onSaved, o
       if (latest.overlap_approval) accepted.overlap_approval = latest.overlap_approval;
       const record = await repo.saveSchedule(accepted, { expectedScheduleVersion: version });
       saved = true;
-      editing = false;
       node.dataset.saved = 'true';
       review(latest);
       onSaved?.(record);
@@ -215,7 +207,7 @@ export function scheduleDraftPreview(draft, { saved = false, basedOn, onSaved, o
     } catch (failure) {
       if (failure.code === 'schedule_conflict') {
         try { review(await checkSchedule(draft)); } catch { /* 沿用最后一次可见的课表。 */ }
-        error.textContent = '课表刚有变化，可以微调时段，也可以继续聊天。';
+        error.textContent = '课表有变化，请点时间调整。';
       } else error.textContent = failure.message;
     } finally { lock(false); }
   }
