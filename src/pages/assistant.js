@@ -1,6 +1,7 @@
 import { el, isComposing } from '../dom.js';
 import { toast } from '../ui.js';
 import { topbar, bindStickyTopbar } from '../components/topbar.js';
+import { assistantFace, companion } from '../components/companion.js';
 import { choiceMenu } from '../components/choice-menu.js';
 import { answerTools, richText, recordLink } from '../components/assistant-message.js';
 import { welcomePanel, showHistory } from '../components/assistant-prompts.js';
@@ -71,8 +72,12 @@ export async function render({ locating = true } = {}) {
   const history = el('button', { class: 'btn btn--sm', text: '历史', 'aria-haspopup': 'dialog',
     onClick: () => showHistory(row => switchTo(row)) });
   const reset = el('button', { class: 'btn btn--sm', text: '新对话', onClick: () => switchTo() });
-  page.append(topbar({ back: true, title: '事线助手', actions: [history, reset] }), welcome.node, unavailable, log, activity, error, dock);
+  const header = topbar({ back: true, title: '事线助手', actions: [history, reset] });
+  const title = header.querySelector('.topbar__brand');
+  const buddy = companion(signal);
+  page.append(header, welcome.node, unavailable, log, activity, error, dock);
 
+  let turn = {};
   let scheduled = false;
   let draftBusy = false;
   let planViews = new Map();
@@ -110,6 +115,11 @@ export async function render({ locating = true } = {}) {
   }
   function sync() {
     const busy = chat.busy || draftBusy;
+    if (buddy) {
+      const host = chat.messages.length ? title : welcome.node;
+      if (buddy.node.parentNode !== host) host.prepend(buddy.node);
+      buddy.show(assistantFace({ ...turn, busy: chat.busy, saving: draftBusy, error: chat.error, drafting: !!input.value.trim() }));
+    }
     page.setAttribute('aria-busy', String(busy));
     page.dataset.dirty = String(!!input.value.trim());
     sendButton.disabled = busy || !input.value.trim() || !chat.config?.configured;
@@ -176,17 +186,22 @@ export async function render({ locating = true } = {}) {
       if (result.proposed && result.draft) latest.set(result.draft.date, message);
     }
     const fragment = document.createDocumentFragment();
-    let question;
+    turn = {};
     for (const [i, message] of chat.messages.entries()) {
       const key = 'assistant:' + i;
       if (message.role === 'tool') {
         const result = results.get(message);
         if (!result) continue;
+        turn.result = result;
+        turn.tool = message;
         if (result.proposed && result.draft) {
           if (latest.get(result.draft.date) !== message) continue;
           const view = planViews.get(message) || scheduleDraftPreview(result.draft, {
             saved: !!result.saved, basedOn: result.basedOn,
-            onSaved: schedule => markScheduleSaved(message, schedule),
+            onSaved: schedule => {
+              markScheduleSaved(message, schedule);
+              if (turn.tool === message) turn.result.saved = true;
+            },
             onEdit: draft => reviseScheduleDraft(message, draft),
             onBusy: busy => { draftBusy = busy; sync(); },
           });
@@ -202,15 +217,16 @@ export async function render({ locating = true } = {}) {
         fragment.append(row);
       } else if (message.content?.trim()) {
         const user = message.role === 'user';
-        if (user) question = message;
+        if (user) turn = { question: message };
         const previous = results.get(chat.messages[i - 1]);
         if (!user && (message.acknowledgement || message.tool_calls?.length && message.content.length <= 40)) continue;
         if (!user && previous?.proposed && message.content.length <= 40 && /^(?:已(?:按|生成|更新|排好|调整|安排)|安排好了|排好了|草案已|草稿已)/.test(message.content) &&
             !/未能|排不下|不够|不足|无法|冲突|没排|未排|剩余任务|未安排|没法|未列入|不下|未纳入/.test(message.content)) continue;
         const body = user ? el('div', { class: 'assistant-message__text', text: message.label || message.content }) : richText(assistantText(message.content), key);
+        if (buddy && !user && body.querySelector('[data-linked-todo]')) turn.matched = true;
         const showTools = !user && !previous?.proposed && !(previous?.ok && body.textContent.length < 40);
         fragment.append(el('article', { class: `assistant-message assistant-message--${message.role}`,
-          'aria-label': user ? '你' : '事线助手' }, [body, showTools ? answerTools(body, ask, question) : null]));
+          'aria-label': user ? '你' : '事线助手' }, [body, showTools ? answerTools(body, ask, turn.question) : null]));
       }
     }
     log.replaceChildren(fragment);

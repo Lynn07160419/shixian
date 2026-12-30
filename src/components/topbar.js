@@ -32,7 +32,7 @@ export function topbar({ title = '事线', back = false, backFallback = null, ac
   return bar;
 }
 
-export function homeNav() {
+export function homeNav(signal) {
   const link = (label, path, extra = null) => el('a', {
     class: 'home-nav__link', href: `#${path}`, dataset: { navKey: `home:${path}` },
     onClick: (event) => followLink(event, path),
@@ -40,8 +40,8 @@ export function homeNav() {
   const badge = el('span', { class: 'home-nav__count', 'aria-hidden': 'true' });
   const inbox = link('收件箱', '/inbox', badge);
   const assistant = sharedMode ? link('助手', '/assistant') : null;
-  const buddy = assistant && companion();
-  if (buddy) assistant.prepend(buddy);
+  const buddy = assistant && companion(signal);
+  if (buddy) assistant.prepend(buddy.node);
   const node = el('nav', { class: 'home-nav', 'aria-label': '首页导航' }, [
     assistant,
     link('搜索', '/search'), inbox,
@@ -56,7 +56,7 @@ export function homeNav() {
   }
 
   updateInboxCount();
-  return { node, updateInboxCount };
+  return { node, updateInboxCount, buddy };
 }
 
 /** 顶栏随页面滚动。滚动监听统一放在 main.js，这里只同步一次初始状态。 */

@@ -1,5 +1,4 @@
 import { el, glyph } from '../dom.js';
-import { companion } from './companion.js';
 import { sheet, confirmDialog, toast } from '../ui.js';
 import { followLink } from '../router.js';
 import { remainingGaps } from '../planning.js';
@@ -81,7 +80,7 @@ function showGaps(gaps, date, ask) {
 export function welcomePanel(ask, signal) {
   const summary = el('div', { class: 'assistant-today' });
   const start = shortcuts(ask);
-  const node = el('div', { class: 'assistant-welcome' }, [companion({ changeable: true }), summary, start]);
+  const node = el('div', { class: 'assistant-welcome' }, [summary, start]);
   let ticket = 0;
   function update() {
     if (node.hidden || signal.aborted) return;

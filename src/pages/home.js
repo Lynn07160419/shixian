@@ -7,6 +7,7 @@ import * as repo from '../repo.js';
 import { composerCard } from '../components/composer.js';
 import { choiceMenu, closeChoiceMenu } from '../components/choice-menu.js';
 import { newProject } from '../components/new-project.js';
+import { homeFace } from '../components/companion.js';
 import { todayOverview } from '../components/today.js';
 import { mergeThreadsDialog } from '../components/merge-threads.js';
 import { confirmThreadsDeletion } from '../components/thread-delete.js';
@@ -84,7 +85,7 @@ export function render({ query = new URLSearchParams() } = {}) {
   const mergeBtn = el('button', { class: 'btn btn--primary', text: '合并事项', 'aria-haspopup': 'dialog', onClick: mergeSelected });
   const batchBar = el('div', { class: 'batch-actions home-batch-actions' }, [count, deleteBtn, mergeBtn, hint]);
   body.append(toolbar, list, batchBar);
-  const nav = homeNav();
+  const nav = homeNav(controller.signal);
   const summaryLine = el('p', { class: 'overview-hero__sub' });
   const create = el('button', { class: 'btn action', 'aria-haspopup': 'dialog',
     onClick: () => newProject(afterCreate) }, ['新建事项']);
@@ -94,7 +95,7 @@ export function render({ query = new URLSearchParams() } = {}) {
   const { node: composer, refreshTargets } = composerCard({
     onSaved: ({ todo } = {}) => {
       if (!page.isConnected) return;
-      paint();
+      paint(todo ? 'ok' : 'wink');
       if (todo?.thread_id === null) showTodo(todo.id)?.classList.add('is-located');
     },
   });
@@ -178,7 +179,7 @@ export function render({ query = new URLSearchParams() } = {}) {
   }
   function afterTodoChange({ todoId, todoTitle, nextTodoId, operation }) {
     if (!page.isConnected) { document.dispatchEvent(new Event('shixian:records-saved')); return; }
-    paint();
+    paint(operation === 'complete' ? (nextTodoId ? 'cheer' : 'sing') : null);
     // 和详情页一样：勾掉之后给一次反悔的机会。
     if (operation === 'complete') {
       undoToast?.();
@@ -214,7 +215,7 @@ export function render({ query = new URLSearchParams() } = {}) {
     focusItem(next, { scroll: 'nearest', mark: false });
   }
   let expanded = !!queryId(query, 'todo');
-  function paint() {
+  function paint(reaction) {
     nav.updateInboxCount();
     const todos = repo.todosOfThread(null);
     const pendingTodos = todos.filter((todo) => !todo.done).length;
@@ -238,9 +239,9 @@ export function render({ query = new URLSearchParams() } = {}) {
         quickTodos.append(more);
       }
     }
-    paintProjects();
+    paintProjects(reaction);
   }
-  function paintProjects() {
+  function paintProjects(reaction) {
     today.paint();
     const all = repo.listThreads({ includeDone: true });
     const validIds = new Set(all.map((thread) => thread.id));
@@ -248,6 +249,7 @@ export function render({ query = new URLSearchParams() } = {}) {
     const open = all.filter((t) => t.status !== 'done');
     const totalTodos = repo.listTodos().filter(todo => !todo.done).length;
     const reminders = projectReminders();
+    nav.buddy?.show(homeFace({ filter, selecting, urgent: reminders.size, pending: totalTodos }), reaction);
     visible = all.filter((t) => filter === 'all' || (filter === 'open' ? t.status !== 'done' : filter === 'done' ? t.status === 'done' : filter === 'attention' ? reminders.has(t.id) : hasStatus(t, filter)));
     const summaries = {
       attention: `${visible.length} 件需跟进`,
