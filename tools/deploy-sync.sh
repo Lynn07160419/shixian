@@ -285,7 +285,9 @@ code=$(curl -s -o /dev/null -w '%{http_code}' "$SITE/login/" || echo 000)
 code=$(curl -s -o /dev/null -w '%{http_code}' "$SITE/local-records/" || echo 000)
 [ "$code" = "200" ] && echo "✓ 旧记录导出入口 200" || { echo "✗ 旧记录导出入口返回 $code"; problems=$((problems + 1)); }
 # 公网实际拿到的文件必须和本地构建一模一样（顺带确认没有被缓存成旧版本）。
-for file in index.html src/main.js src/components/quick-jump.js src/components/todo-list.js src/pages/home.js src/styles/overview.css src/styles/components.css; do
+public_files=(index.html src/main.js src/components/quick-jump.js src/components/todo-list.js src/pages/home.js src/styles/overview.css src/styles/components.css)
+if [ -f "$BUILD/src/main.css" ]; then public_files+=(src/main.css); fi
+for file in "${public_files[@]}"; do
   want=$(shasum -a 256 "$BUILD/$file" | awk '{print $1}')
   got=$( (curl -s -H 'Cache-Control: no-cache' "$SITE/$file" || true) | shasum -a 256 | awk '{print $1}')
   if [ "$want" = "$got" ]; then echo "✓ $file 与本地构建一致"; else echo "✗ $file 公网内容与本地构建不一致"; problems=$((problems + 1)); fi

@@ -148,6 +148,14 @@ function checkPlanTasks(draft, requestText) {
       bad.push(`「${todo?.title || item.text}」写明${hint[0]}，目标日是周${day}，请留到指定日期。`);
       continue;
     }
+    // 勾选已关联的时段会完成原待办。模型偶尔会把上一项的编号沿用到晚餐、休息等新条目。
+    // 新关联必须同名，手动保存过的自定义名称则允许调整时间。
+    if (todo && item.todo_id && todo.title.trim() !== item.text.trim() &&
+        !previous?.items.some(old => old.todo_id === item.todo_id && old.text === item.text)) {
+      delete item.todo_id;
+      delete item.thread_id;
+      continue;
+    }
     if (todo && !item.todo_id && (item.thread_id == null || item.thread_id === todo.thread_id)) item.todo_id = todo.id;
   }
   if (!bad.length) return;

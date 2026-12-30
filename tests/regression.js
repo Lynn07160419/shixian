@@ -267,6 +267,35 @@ async function run() {
     equal(result.draft.items[0].todo_id, task.id);
     equal(repo.listSchedules(), []);
   });
+  await test('模型给晚餐和工作填了同一编号时，勾选晚餐不完成待办', async () => {
+    const owner = await thread('样例事项');
+    const todo = await repo.addTodo(owner.id, '核对样稿');
+    const ids = { todo_id: todo.id, thread_id: owner.id };
+    const result = await assistantAction('propose_schedule', {
+      date: '2030-02-06', title: '样例安排', items: [
+        { time: '18:00–18:40', text: '晚餐', ...ids },
+        { time: '20:30–21:15', text: todo.title, ...ids },
+      ],
+    });
+    const [dinner, work] = result.draft.items;
+    assert(!dinner.todo_id && !dinner.thread_id);
+    equal(work.todo_id, todo.id);
+    const saved = await repo.saveSchedule(result.draft);
+    await repo.setScheduleItemDone(saved.id, 0, true);
+    assert(!repo.getTodo(todo.id).done);
+    await repo.setScheduleItemDone(saved.id, 1, true);
+    assert(repo.getTodo(todo.id).done);
+  });
+  await test('用户已保存的自定义待办名称允许在草案里挪时间', async () => {
+    const todo = await repo.addTodo(null, '核对样稿');
+    const date = '2030-02-06';
+    const row = { text: '逐项检查', todo_id: todo.id };
+    await repo.saveSchedule({ date, title: '样例安排', items: [{ ...row, time: '09:00–09:30' }] });
+    const result = await assistantAction('propose_schedule', {
+      date, title: '样例安排', items: [{ ...row, time: '11:00–11:30' }],
+    });
+    equal(result.draft.items[0].todo_id, todo.id);
+  });
   await test('已在别处改过同日安排，重新打开对话仍不能用旧草案覆盖', async () => {
     const date = '2030-02-04';
     const draft = { date, title: '样例安排', items: [{ time: '09:00–09:30', text: '准备' }] };

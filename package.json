@@ -1,0 +1,8 @@
+{
+  "name": "shixian",
+  "private": true,
+  "license": "MIT",
+  "devDependencies": {
+    "esbuild": "0.28.0"
+  }
+}

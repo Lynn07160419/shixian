@@ -114,9 +114,7 @@ a { color: inherit; text-decoration: none; }
   height: 54px;
   margin: 0 -20px;
   padding: 0 20px;
-  background: color-mix(in srgb, var(--paper) 90%, transparent);
-  backdrop-filter: saturate(160%) blur(14px);
-  -webkit-backdrop-filter: saturate(160%) blur(14px);
+  background: var(--paper);
 }
 
 .topbar__brand {
