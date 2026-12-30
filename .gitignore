@@ -26,3 +26,6 @@ study.json
 
 # Personal stickers are served to signed-in users only.
 /server/stickers/
+
+codex-devices.json
+shixian-connection.json

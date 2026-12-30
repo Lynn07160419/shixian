@@ -13,7 +13,7 @@ import unittest
 
 from server.study_gateway import Gateway, Handler as GatewayHandler
 from server.study_client import StudyClient, is_cancelled, timetable_conflicts
-from server.sync_server import Handler, Store, COOKIE, digest_token, password_hash
+from server.sync_server import Handler, Store, Devices, COOKIE, digest_token, password_hash
 
 
 class ConflictTests(unittest.TestCase):
@@ -69,6 +69,7 @@ class StudyTests(unittest.TestCase):
         salt = b'fixture-salt'
         self.sync.account = {'username':'owner','salt':salt.hex(),'hash':password_hash(self.password,salt)}
         self.sync.store = Store(root/'records.sqlite3')
+        self.sync.devices = Devices(root / 'codex-devices.json')
         self.sync.study = self.study
         self.start(self.sync)
         self.original = self.snapshot()
@@ -183,6 +184,31 @@ class StudyTests(unittest.TestCase):
         plan['items'][0]['time']='10:00–11:00'
         self.assertEqual(self.request('PATCH','snapshot',cookie,body)[0],200)
         self.assertEqual(self.snapshot()['schedules'][0]['items'][0]['time'],'10:00–11:00')
+
+    def test_codex_schedule_requires_calendar_clearance_and_preserves_browser_login(self):
+        cookie = self.login()
+        self.course(cookie)
+        grant = self.sync.devices.start()
+        self.assertEqual(self.request('POST', 'codex/devices', cookie, {'code': grant['code'], 'mode': 'write'})[0], 204)
+        def arrange(time):
+            client = HTTPConnection('127.0.0.1', self.sync.server_port, timeout=10)
+            self.addCleanup(client.close)
+            request = {'action': 'add_slot', 'args': {'date': '2030-02-04', 'time': time, 'text': '核对样稿'},
+                       'revision': 0, 'requestId': '3' * 32}
+            client.request('POST', '/api/shixian/codex/tool', body=json.dumps(request),
+                           headers={'Origin': self.sync.origin, 'Content-Type': 'application/json',
+                                    'Authorization': 'Bearer ' + grant['token']})
+            response = client.getresponse()
+            response.read()
+            self.assertIsNone(response.getheader('Set-Cookie'))
+            return response.status
+        self.assertEqual(arrange('09:00–09:30'), 422)
+        self.assertEqual(self.snapshot(), self.original)
+        self.assertEqual(arrange('10:00–10:30'), 200)
+        self.assertEqual(arrange('10:00–10:30'), 200)
+        self.assertEqual(self.request('GET', 'snapshot', cookie)[0], 200)
+        self.assertEqual(len(self.snapshot()['schedules'][0]['items']), 1)
+        self.assertEqual(self.sync.store.latest_revision, 1)
 
     def test_explicit_overlap_saves_only_the_reviewed_plan_and_survives_completion(self):
         cookie=self.login();self.course(cookie)

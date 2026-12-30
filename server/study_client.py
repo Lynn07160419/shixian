@@ -138,6 +138,17 @@ class StudyClient:
         raw = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()
         return hmac.new(self.config['key'].encode(), b'schedule-overlap-v1:' + raw, hashlib.sha256).hexdigest()
 
+    def check_device_schedule(self, previous, current):
+        """Use the configured owner bridge only to check a schedule. No calendar session is shared with a device."""
+        result = self.link()
+        cookie = next((study_cookie(c) for c in result.get('cookies', []) if study_cookie(c)), '')
+        if not cookie:
+            raise StudyError(503, '无法核对课表，这次未保存。')
+        try:
+            self.validate_changes(cookie, previous, current)
+        finally:
+            self.api('POST', '/api/auth/logout', cookie)
+
     def validate_changes(self, cookie, previous, current):
         old = {row['date']: row for row in previous.get('schedules', [])}
         def timing(row):

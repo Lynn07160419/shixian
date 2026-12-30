@@ -119,6 +119,21 @@ AI 改删课表的某一次时必须给出那一天，而且那天确有这一�
 
 对话恢复回归使用独立测试站的 `/tests/chat-regression.html`，覆盖内联全天表、连续调整、精确分段、冲突重排、保存前课表变化、旧对话恢复、教室查询及内部指令拦截。显示过滤检查运行 `node --test tests/assistant-protocol.mjs`。
 
+## 让本机 Codex 操作事线
+
+同步版支持本地 MCP 和命令行。先把新版事线部署到自己的站点。在装有 Codex CLI、Node.js 22 或更新版本和 npm 的电脑上，进入本仓库，把下面的示例网址换成你的站点地址。安装程序适用于 macOS 和 Linux。
+
+```bash
+node integrations/codex/install.mjs https://example.org
+```
+
+打开安装程序给出的链接，在已登录的事线里核对编号，五分钟内选择「只允许读取」或「允许读写」。运行 `~/.local/bin/shixian status` 核对权限。在 Codex 新对话里可以直接说「查一下事线里这周到期的待办」「把核对样稿记到事线，明天截止」「把刚才那项改到后天」。修改时会核对版本，遇到冲突要重新查询。预约时段会检查已有安排和已接入的课表。
+
+- 安装程序向 Codex 注册 `shixian`，安装同名技能和 `~/.local/bin/shixian`。连接器放在 `~/.local/share/shixian/codex/`。可用 `shixian --llms` 查看指令。例如运行 `shixian list '{"kind":"todos","done":false}'`。
+- 只允许读取或增改事项、待办、进展和安排表。安排表查询只返回已保存的安排。连接器不提供删除、附件原文、课表写入和账号设置。查询返回的记录会进入调用工具的 Codex 会话。
+- 设备授权独立于网页登录，直到主动断开。设备凭据只写入当前用户的 `~/.config/shixian/shixian-connection.json`，服务器在状态目录的 `codex-devices.json` 保存摘要。不要分享这些文件。换电脑、丢失设备或要更换权限时，在事线「设置与备份」的「已连接的设备」里核对编号并点「断开」。需要时运行 `shixian connect` 重新授权。`codex mcp remove shixian` 只取消本机 MCP 注册。
+- 开发测试时在仓库根目录依次运行 `npm ci --prefix integrations/codex --ignore-scripts` 和 `node --test integrations/codex/test.mjs`。测试会创建临时用户目录和独立数据库。
+
 ## 自习课表联通
 
 正式站安排表内的「课表」读取去哪儿自习里关联账号的课程和有事时间。登录任一平台后可直接打开另一平台，退出当前会话也会同步退出。其他自习账号不能访问这份事线记录；已有事线会话在首次请求时自动换成共享会话，记录不迁移、不覆盖。
@@ -228,7 +243,7 @@ node tools/test-server.mjs
 
 在这台 Mac 的终端运行 `bash tools/deploy-sync.sh`。脚本先推送 GitHub：GitHub 上有本地没有的提交时先把本地提交接在后面，并检查要推的只有项目文件（仓库是公开的），再替换服务器上 `/var/www/shixian-shared` 的静态文件：上传、逐个文件校验、备份旧版本后切换，最后比对公网实际拿到的文件。线上有、新版本里没有的文件会先列出来让你确认。
 
-网页验收通过后，脚本逐个比对 `server/` 中同步服务自己用的文件（`sync_server.py`、`assistant_service.py`、`study_client.py`、`schedule_math.py`、`assistant-tools.json` 和 `skills/`）与线上 `/opt/shixian-sync`。有不同才更新：先用 SQLite 在线备份 `records.sqlite3` 并做完整性检查，备份要替换的旧程序，在线上目录的副本里试导入新程序，再逐个替换文件、只重启 `shixian-sync`，最后确认服务稳定运行、未登录访问同步接口仍返回 401。自习桥接服务的文件（`study_gateway.py`、`classroom_query.*`）只提醒不更新；Nginx、systemd 配置和其他网站不动。
+网页验收通过后，脚本逐个比对 `server/` 中同步服务自己用的文件（`sync_server.py`、`codex_access.py`、`codex_records.py`、`assistant_service.py`、`study_client.py`、`schedule_math.py`、`assistant-tools.json` 和 `skills/`）与线上 `/opt/shixian-sync`。有不同才更新：先用 SQLite 在线备份 `records.sqlite3` 并做完整性检查，备份要替换的旧程序，在线上目录的副本里试导入新程序，再逐个替换文件、只重启 `shixian-sync`，最后确认服务稳定运行、未登录访问同步接口仍返回 401。自习桥接服务的文件（`study_gateway.py`、`classroom_query.*`）只提醒不更新；Nginx、systemd 配置和其他网站不动。
 
 任何一步验收不过或中途按 Ctrl-C，会自动换回：网页换回旧版本；同步服务只换回程序文件并重启，数据库保持现状、不回灌备份。日志写在 `docs/deploy-logs/`（不进 Git）。
 

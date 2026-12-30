@@ -2,14 +2,14 @@
 
 import { el, isComposing } from '../dom.js';
 import { toast, confirmDialog, sheet } from '../ui.js';
-import { go } from '../router.js';
+import { go, replaceRouteQuery } from '../router.js';
 import { readableSize } from '../media.js';
 import { inspectBackup, prepareBackup, serializeBackup } from '../backup.js';
 import * as repo from '../repo.js';
 import { topbar, bindStickyTopbar } from '../components/topbar.js';
 import { sharedMode, signOut } from '../sync.js';
 
-export async function render() {
+export async function render({ query = new URLSearchParams() } = {}) {
   const page = el('div');
   const body = el('div');
 
@@ -25,6 +25,7 @@ export async function render() {
   bindStickyTopbar(page);
 
   const s = await repo.stats();
+  if (sharedMode) body.append(connections(query.get('codex')));
 
   body.append(
     statStrip(s),
@@ -58,6 +59,67 @@ export async function render() {
   );
 
   return page;
+}
+
+function connections(code) {
+  const node = el('div');
+  const endpoint = '/api/shixian/codex/devices';
+  const message = el('p', { role: 'status' });
+  const valid = /^[a-f0-9]{16}$/.test(code || '');
+  const describe = (id) => id.slice(0, 4).toUpperCase() + ' ' + id.slice(4, 8).toUpperCase();
+  let busy = false;
+  async function request(method, data) {
+    const response = await fetch(endpoint, {
+      method, credentials: 'same-origin', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    });
+    if (!response.ok) {
+      const details = await response.json().catch(() => ({}));
+      throw new Error(response.status === 401 ? '请重新登录事线。' : details.error || '暂时无法更新连接。');
+    }
+    if (method === 'GET') return (await response.json()).devices;
+  }
+  async function update(method, data) {
+    if (busy) return;
+    busy = true;
+    try {
+      await request(method, data);
+      if (method === 'POST' && node.isConnected) replaceRouteQuery({ codex: null });
+      node.replaceChildren(message);
+      message.textContent = method === 'POST' ? 'Codex 已连接。' : '已断开连接。';
+      await list();
+    } catch (err) {
+      message.textContent = err instanceof TypeError ? '暂时无法连接事线。' : err.message;
+      node.append(message);
+    } finally { busy = false; }
+  }
+  async function list() {
+    const devices = await request('GET');
+    if (!devices.length) return;
+    node.append(section('已连接的设备', devices.map(device => row(
+      'Codex · ' + describe(device.id), (device.mode === 'write' ? '可读写' : '只读') + ' · ' + new Date(device.created * 1000).toLocaleDateString(),
+      '断开', async () => {
+        if (await confirmDialog({ title: '断开这个 Codex 连接？', message: '这台设备将不能再访问事线。已有记录会保留。', confirmText: '断开' })) {
+          update('DELETE', { id: device.id });
+        }
+      }
+    ))));
+  }
+  if (valid) {
+    const approve = mode => update('POST', { code, mode });
+    node.append(section('连接 Codex · ' + describe(code), [
+      el('p', { text: '请核对电脑上显示的编号。只允许你刚刚发起的连接。' }),
+      el('p', { text: '可访问事项、待办、进展和安排表。写入日程时会核对课表。不能删除记录、读取附件原文或修改账号设置。' }),
+      el('div', { class: 'row wrap', style: { gap: '18px' } }, [
+        el('button', { class: 'btn action', text: '允许读写', onClick: () => approve('write') }),
+        el('button', { class: 'btn', text: '只允许读取', onClick: () => approve('read') }),
+        el('button', { class: 'btn', text: '取消', onClick: () => go('/settings', { replace: true }) }),
+      ]),
+    ]));
+  } else {
+    list().catch(() => { node.textContent = '暂时无法读取 Codex 连接。'; });
+  }
+  return node;
 }
 
 function statStrip(s) {

@@ -20,10 +20,14 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 if __package__:
+    from .codex_access import Devices, ConnectorError
+    from . import codex_records
     from .assistant_service import Assistant, AssistantError
     from .study_client import StudyClient, StudyError, study_cookie
     from .schedule_math import validate_focus
 else:
+    from codex_access import Devices, ConnectorError
+    import codex_records
     from assistant_service import Assistant, AssistantError
     from study_client import StudyClient, StudyError, study_cookie
     from schedule_math import validate_focus
@@ -486,6 +490,9 @@ class Handler(BaseHTTPRequestHandler):
         path = url.path
         if self.command != "GET" and self.headers.get("Origin") != self.server.origin:
             raise RequestError(403, "wrong_origin")
+        if path.startswith(API + "codex/"):
+            self.codex_request(path[len(API + "codex/"):])
+            return
         if path == API + "session":
             if self.command == "POST":
                 self.login()
@@ -591,6 +598,64 @@ class Handler(BaseHTTPRequestHandler):
         else:
             raise RequestError(405, "method")
 
+    def codex_request(self, route):
+        devices = self.server.devices
+        if route == 'pair' and self.command == 'POST':
+            self.json_body(1024)
+            self.reply(200, devices.start())
+            return
+        if route == 'devices':
+            self.require_session()
+            if self.command == 'GET':
+                self.reply(200, {'devices': devices.list()})
+                return
+            if self.command == 'POST':
+                body = self.json_body(1024)
+                devices.approve(body.get('code'), body.get('mode'))
+                self.reply(204)
+                return
+            if self.command == 'DELETE':
+                devices.revoke(self.json_body(1024).get('id'))
+                self.reply(204)
+                return
+        if route != 'tool' or self.command != 'POST':
+            raise RequestError(404, 'not_found')
+
+        auth = self.headers.get('Authorization', '')
+        mode = devices.require(auth)
+        body = self.json_body(128 * 1024)
+        action, args = body.get('action'), body.get('args', {})
+        if not isinstance(args, dict) or not isinstance(action, str):
+            raise RequestError(400, '参数不正确。')
+        store = self.server.store
+        if action == 'status':
+            self.reply(200, {'mode': mode, 'revision': store.latest_revision})
+            return
+        if action == 'list':
+            revision, data = store.read(None, None)
+            result = codex_records.query(data['snapshot'], args)
+            self.reply(200, {'revision': revision, **result})
+            return
+
+        devices.require(auth, write=True)
+        base, request_id = body.get('revision'), body.get('requestId')
+        if type(base) is not int or not 0 <= base < 2**53 or not isinstance(request_id, str) or not re.fullmatch('[a-f0-9]{32}', request_id):
+            raise RequestError(400, '写入需要记录版本和请求编号。')
+        result = {}
+
+        def update(previous):
+            snapshot, row = codex_records.edit(previous, action, args)
+            validate(snapshot)
+            study = getattr(self.server, 'study', None)
+            if study and action in ('add_slot', 'update_slot') and ('time' in args or 'text' in args):
+                study.check_device_schedule(previous, snapshot)
+            devices.require(auth, write=True)
+            result['record'] = row
+            return snapshot
+
+        revision = store.save(base, 'codex_' + request_id, update)
+        self.reply(200, {'revision': revision, 'already_saved': not result, **result})
+
     def assistant_chat(self, request):
         revision, data = self.server.store.read(None, None)
         study = getattr(self.server, 'study', None)
@@ -657,7 +722,7 @@ class Handler(BaseHTTPRequestHandler):
         self._study_cookie = ''
         try:
             self.dispatch()
-        except (RequestError, AssistantError, StudyError) as error:
+        except (RequestError, ConnectorError, AssistantError, StudyError) as error:
             self.reply(error.status, {"error": error.code})
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             pass
@@ -687,6 +752,7 @@ def main():
         if server.study and server.study.config['owner'].casefold() != server.account['username'].casefold():
             raise ValueError('Linked study identity must match the Shixian owner')
         server.store = Store(database)
+        server.devices = Devices(database.parent / 'codex-devices.json')
         server.assistant = Assistant(options.assistant_config or database.parent / "assistant.json")
         server.serve_forever()
 
