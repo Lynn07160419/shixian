@@ -32,9 +32,9 @@ function pickTask(onPick) {
 
 const field = (label, input) => el('label', { class: 'input-block' }, [label, input]);
 
-export function editSlot({ date, index = -1, todo = null, onSaved }) {
+export function editSlot({ date, index = -1, todo = null, onSaved, preview = null }) {
   const sourceDate = date;
-  const source = repo.scheduleOn(date);
+  const source = preview?.schedule || repo.scheduleOn(date);
   let schedule = source;
   const original = source?.items[index];
   const localIndex = () => date === sourceDate ? index : -1;
@@ -45,9 +45,11 @@ export function editSlot({ date, index = -1, todo = null, onSaved }) {
   let events = [];
   let touched = !!original;
   let duration = range ? range[1] - range[0] : 30;
-  const save = el('button', { class: 'btn btn--primary grow', text: '保存', onClick: () => submit() });
+  const saveText = preview ? '更新草案' : '保存';
+  const save = el('button', { class: 'btn btn--primary grow', text: saveText, onClick: () => submit() });
   const dialog = sheet({
-    title: original ? '修改安排' : todo ? '给待办排时间' : '添加安排',
+    title: preview ? (original ? '修改草案' : '给草案加一项') : original ? '修改安排' : todo ? '给待办排时间' : '添加安排',
+    description: preview ? dayName(date) + '，只修改这张草案。' : '',
     canDismiss: () => !saving,
     footer: ({ close }) => el('div', { class: 'row' }, [el('button', { class: 'btn grow', text: '取消', onClick: close }), save]),
   });
@@ -88,7 +90,7 @@ export function editSlot({ date, index = -1, todo = null, onSaved }) {
         const from = minuteOfDay(start.value);
         if (from != null) end.value = from + duration <= 1440 ? timeOfDay((from + duration) % 1440) : '';
       }
-      preview();
+      previewTime();
     },
   });
   const start = timeInput('开始时间', range?.[0]);
@@ -104,7 +106,7 @@ export function editSlot({ date, index = -1, todo = null, onSaved }) {
       touched = true;
       duration = minutes;
       end.value = timeOfDay((from + minutes) % 1440);
-      preview();
+      previewTime();
     },
   })));
   const notice = el('p', { class: 'slot-note muted small', role: 'status' });
@@ -120,10 +122,12 @@ export function editSlot({ date, index = -1, todo = null, onSaved }) {
   const rhythm = el('div', { class: 'slot-time', hidden: !focus.checked }, [
     field('净专注（分）', work), field('每段（分）', session), field('休息（分）', rest),
   ]);
-  dialog.body.append(name, binding, field('安排日期', dateInput), quickDates(dateInput));
+  dialog.body.append(name, binding);
+  if (!preview) dialog.body.append(field('安排日期', dateInput), quickDates(dateInput));
   dialog.body.append(timing, durations, notice, readStatus,
     el('label', { class: 'slot-focus' }, [focus, '分段专注，穿插休息']), rhythm, error);
   const removeButton = el('button', { class: 'text-link todo-remove', text: '移除此项安排', onClick: async () => {
+    if (preview) { submit(true); return; }
     if (await confirmDialog({ title: '从这天移除？', message: `只移除「${original.text}」这项安排，关联的待办和事项会保留。`,
       confirmText: '移除', danger: true })) submit(true);
   } });
@@ -132,7 +136,7 @@ export function editSlot({ date, index = -1, todo = null, onSaved }) {
   loadDay();
 
   function time() { return `${start.value}–${end.value === '00:00' ? '24:00' : end.value}`; }
-  function preview() {
+  function previewTime() {
     error.textContent = '';
     const span = timeRange(time());
     notice.textContent = '';
@@ -148,9 +152,9 @@ export function editSlot({ date, index = -1, todo = null, onSaved }) {
     const ticket = ++request;
     events = [];
     if (!touched) { start.value = ''; end.value = ''; }
-    readStatus.textContent = sharedMode ? '正在核对课表…' : '';
+    readStatus.textContent = !preview && sharedMode ? '正在核对课表…' : '';
     try {
-      const result = await readTimetable({ start: date, end: date });
+      const result = preview || await readTimetable({ start: date, end: date });
       if (ticket !== request || !dialog.panel.isConnected || saving) return;
       events = result.events;
       readStatus.textContent = '';
@@ -159,7 +163,7 @@ export function editSlot({ date, index = -1, todo = null, onSaved }) {
         if (slot) { start.value = slot[0]; end.value = slot[1] === '24:00' ? '00:00' : slot[1]; }
         else readStatus.textContent = '当天剩余时间不足半小时，可以自己选个时段。';
       }
-      preview();
+      previewTime();
     } catch (err) {
       if (ticket === request) readStatus.textContent = `${err.message} 保存时会重新核对。`;
     }
@@ -209,6 +213,11 @@ export function editSlot({ date, index = -1, todo = null, onSaved }) {
         if (original && !moving) items[index] = item;
         else items.push(item);
       }
+      if (preview) {
+        await preview.apply(items);
+        dialog.close();
+        return;
+      }
       const target = await prepareChange(date, schedule, items);
       if (!target) return;
       const changes = [target];
@@ -227,7 +236,7 @@ export function editSlot({ date, index = -1, todo = null, onSaved }) {
       error.scrollIntoView({ block: 'nearest' });
     } finally {
       saving = false;
-      save.textContent = moving ? '移动并保存' : '保存';
+      save.textContent = moving ? '移动并保存' : saveText;
       controls.forEach(control => { control.disabled = false; });
     }
   }

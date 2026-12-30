@@ -9,6 +9,8 @@ import { topbar } from '../components/topbar.js';
 import { editTodo, newTodoDialog, todoCheckbox, ownerLabel } from '../components/todo-list.js';
 import { rescheduleTasks } from '../components/reschedule.js';
 import { editSlot } from '../components/slot-editor.js';
+import { askAssistant, scheduleQuestion } from '../components/ask.js';
+import { sharedMode } from '../sync.js';
 import * as repo from '../repo.js';
 
 const sections = {
@@ -38,6 +40,8 @@ export function render({ query = new URLSearchParams() } = {}) {
   const add = el('button', { class: 'btn action', 'aria-haspopup': 'dialog',
     onClick: () => newTodoDialog(changed, filter === 'today' ? ymd() : null) }, [glyph('plus'), '添加待办']);
   let shown = [];
+  const plan = el('button', { class: 'text-link task-plan-filter', text: '帮我排时间',
+    onClick: () => askAssistant(scheduleQuestion(shown)) });
   const batch = el('button', { class: 'btn btn--sm', text: '批量改期', 'aria-haspopup': 'dialog',
     onClick: () => rescheduleTasks(shown, () => {
       if (page.isConnected) paint();
@@ -48,7 +52,9 @@ export function render({ query = new URLSearchParams() } = {}) {
   }, [glyph('calendar'), '安排表'])] }),
   el('div', { class: 'overview-hero' }, [
     el('div', { class: 'grow' }, [el('h1', { class: 'record-title', text: '待办清单' }), summary]), add,
-  ]), tabs, el('div', { class: 'task-find' }, [glyph('search'), search]), body);
+  ]), tabs, el('div', { class: 'task-filter' }, [
+    el('div', { class: 'task-find' }, [glyph('search'), search]), plan,
+  ]), body);
 
   function paint(updateUrl = false) {
     if (updateUrl) replaceRouteQuery({ view: filter === 'open' ? null : filter, q: search.value || null });
@@ -71,6 +77,8 @@ export function render({ query = new URLSearchParams() } = {}) {
     }
     shown = views[filter][1].flatMap(key => groups[key]);
     const count = shown.length;
+    plan.hidden = !sharedMode || !count || filter === 'done';
+    plan.title = `让助手给筛选出的 ${count} 项待办排时间`;
     batch.hidden = filter === 'done' || count < 2;
     const overdue = groups.overdue.length;
     summary.textContent = `${needle ? '找到 ' : ''}${count} 项${overdue && views[filter][1].includes('overdue') ? `，${overdue} 项已逾期` : ''}`;

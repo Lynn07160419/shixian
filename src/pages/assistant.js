@@ -1,128 +1,134 @@
 import { el, glyph, isComposing } from '../dom.js';
-import * as repo from '../repo.js';
-import { groupTasks } from '../planning.js';
-import { confirmDialog } from '../ui.js';
-import { followLink } from '../router.js';
+import { confirmDialog, toast } from '../ui.js';
 import { topbar, bindStickyTopbar } from '../components/topbar.js';
-import { chat, watchChat, setChatDraft, sendChat, continueChat, stopChat, newChat, readAssistantConfig, markScheduleSaved } from '../assistant.js';
+import { choiceMenu } from '../components/choice-menu.js';
+import { answerTools, richText, recordLink } from '../components/assistant-message.js';
+import { welcomePanel, showQuestions, showHistory } from '../components/assistant-prompts.js';
+import {
+  chat, watchChat, setChatDraft, sendChat, continueChat, stopChat, newChat, resumeChat, recentChats,
+  setReviewMode, readAssistantConfig, markScheduleSaved, reviseScheduleDraft,
+} from '../assistant.js';
 import { scheduleDraftPreview } from '../components/schedule.js';
 import { assistantText } from '../assistant-protocol.js';
 
-let disconnect = null;
+let controller = null;
 
 export function destroy() {
-  disconnect?.();
-  disconnect = null;
-  stopChat();
+  controller?.abort();
+  controller = null;
+  if (chat.busy && !chat.messages.findLast(row => row.role === 'user')?.read_only) stopChat();
 }
 
-function localPath(value) {
-  return /^\/(?:thread\/\d+(?:\/(?:records|todos))?|inbox|tasks|search|settings|schedules|timetable)?(?:\?[\w%=&:.-]*)?$/.test(value);
-}
-
-function recordLink(label, path, key) {
-  if (!localPath(path)) return el('span', { text: label });
-  return el('a', { href: '#' + path, dataset: { navKey: key }, text: label,
-    onClick: (event) => followLink(event, path) });
-}
-
-function richText(text) {
-  const node = el('div', { class: 'assistant-message__text' });
-  for (const paragraph of text.split(/\n\s*\n/)) {
-    const line = el('p');
-    const pattern = /\[([^\]\n]+)\]\(#(\/[^\s)]*)\)|\*\*([^*]+)\*\*|`([^`]+)`/g;
-    let from = 0;
-    for (const match of paragraph.matchAll(pattern)) {
-      line.appendChild(document.createTextNode(paragraph.slice(from, match.index)));
-      line.appendChild(match[1] ? recordLink(match[1], match[2], `assistant:${match[2]}`)
-        : el(match[3] ? 'strong' : 'code', { text: match[3] || match[4] }));
-      from = match.index + match[0].length;
-    }
-    line.appendChild(document.createTextNode(paragraph.slice(from)));
-    node.appendChild(line);
-  }
-  return node;
-}
-
-export async function render() {
+export async function render({ locating = true } = {}) {
+  controller = new AbortController();
+  const { signal } = controller;
   const page = el('div', { class: 'overview-page assistant-page' });
   const log = el('div', { class: 'assistant-log', role: 'log', 'aria-label': '与事线的对话', 'aria-live': 'off' });
   const activity = el('p', { class: 'assistant-activity small muted', role: 'status' });
-  const retry = el('button', { class: 'btn btn--primary', text: '继续回复', onClick: () => continueChat() });
+  const retry = el('button', { class: 'btn btn--primary', text: '继续回复', onClick: () => {
+    follow = true;
+    if (chat.messages.length && chat.config?.configured) continueChat();
+    else configure();
+  } });
   const errorText = el('p', { role: 'alert' });
   const error = el('div', { class: 'assistant-error' }, [errorText, retry]);
   const unavailable = el('p', { class: 'small muted', text: '智能对话暂未启用。', hidden: true });
-  const groups = groupTasks(repo.listTodos());
-  const urgent = groups.overdue.length + groups.today.length;
-  const waiting = repo.listThreads().flatMap(t => t.children.length ? t.children : [t]).filter(t => t.status === 'waiting');
-  const prompts = [
-    ['calendar', '安排今天', '合并课表和待办', '给我一张今天的全天安排表，保留已有安排、课程和值班。结合待办的截止日安排接下来的任务，给吃饭和休息留时间。'],
-    ['tasks', '先做什么', urgent ? `${urgent} 项待办到期或逾期` : '从在办事项中挑出前三件', '请结合截止日、近期进展和今天剩下的时间，建议先做哪三件事。每件给出一个具体的下一步和原记录链接，只给建议。'],
-    ['clock', '跟进回复', waiting.length ? `${waiting.length} 条事线在等回复` : '查找还没收到的回复', '请按已等待的时间列出还在等回复的事，核对最新进展，写出需要跟进的人和一条能直接用的询问草稿。只起草，保留原记录。'],
-    ['history', '回顾最近一周', '看做完了什么、还差什么', '请按主事项整理最近七天的进展和完成的待办，标出还没解决的问题和下一步。给出原记录链接，只做回顾。'],
-  ];
-  const start = el('div', { class: 'assistant-intents' }, prompts.map(([mark, title, hint, prompt]) =>
-    el('button', { type: 'button', onClick: () => prepare(prompt) }, [
-      glyph(mark), el('span', { text: title }), el('small', { text: hint }), glyph('arrow'),
-    ])));
-  const welcome = el('div', { class: 'assistant-welcome' }, [
-    el('h1', { text: '今天想做什么？' }),
-    el('p', { class: 'muted', text: '选一个问题改改再发，或直接写下你的想法。' }), start,
-  ]);
-  async function prepare(prompt) {
+  const welcome = welcomePanel(prepare, signal);
+
+  async function prepare(prompt, intent = '') {
+    if (prompt.length > input.maxLength) return toast('这些待办太多，请在清单中筛选一部分再排时间。');
     if (input.value.trim() && input.value !== prompt && !await confirmDialog({
       title: '替换还没发出的草稿？', message: input.value, confirmText: '替换草稿',
     })) return;
     input.value = prompt;
-    setChatDraft(prompt); sync(); fit(); input.focus();
+    setChatDraft(prompt, { readOnly: true, intent });
+    sync(); fit(); input.focus();
   }
   const input = el('textarea', {
-    class: 'assistant-input', rows: 2, maxLength: 12000, placeholder: '问一问，或说说你要做的操作…',
+    class: 'assistant-input', rows: 2, maxLength: 12000,
     'aria-label': '向事线提问或操作记录', value: chat.draft,
     dataset: matchMedia('(min-width: 768px)').matches ? { initialFocus: 'true' } : {},
     onInput: () => { setChatDraft(input.value); sync(); fit(); },
-    onKeydown: (event) => {
+    onKeydown: event => {
       if (event.key === 'Enter' && !event.shiftKey && !isComposing(event) && !chat.busy && matchMedia('(pointer: fine)').matches) {
-        event.preventDefault();
-        send(input.value);
+        event.preventDefault(); send();
       }
     },
   });
   const sendButton = el('button', { class: 'btn btn--primary', type: 'submit', text: '发送' });
   const stop = el('button', { class: 'btn', type: 'button', text: '停止回复', onClick: () => stopChat() });
   const keyHint = el('span', { class: 'assistant-key-hint tiny faint' });
-  const composer = el('form', { class: 'assistant-composer', onSubmit: (event) => { event.preventDefault(); send(input.value); } }, [
-    input,
-    el('div', { class: 'assistant-composer__bar' }, [
-      keyHint,
-      stop, sendButton,
+  const mode = choiceMenu({ label: '助手权限', choices: [['view', '只读'], ['act', '允许操作']],
+    onSelect: value => {
+      setReviewMode(value === 'view');
+      toast(value === 'view' ? '助手只能查询、提建议和拟草案' : '助手可以按你的要求操作记录');
+    } });
+  const questions = el('button', { class: 'assistant-questions', text: '常用问题', type: 'button',
+    'aria-haspopup': 'dialog', onClick: () => showQuestions(prepare) });
+  const composer = el('form', { class: 'assistant-composer', onSubmit: event => { event.preventDefault(); send(); } }, [
+    input, el('div', { class: 'assistant-composer__bar' }, [
+      mode.node, questions, el('div', { class: 'grow' }), keyHint, stop, sendButton,
     ]),
   ]);
-  const dock = el('div', { class: 'dock assistant-dock' }, [composer]);
-  const reset = el('button', { class: 'btn btn--sm', text: '新对话', onClick: async () => {
-    if (!await confirmDialog({ title: '开启新对话？', message: '当前对话和未发出的草稿会清空。已保存的事项和安排会保留。', confirmText: '开启新对话' })) return;
-    newChat(); input.value = ''; fit(); input.focus();
-  } });
-  page.append(topbar({ back: true, title: '事线对话', actions: [reset] }), welcome, unavailable, log, activity, error, dock);
+  const jump = el('button', { class: 'chat-jump', hidden: true, onClick: toLatest }, ['回到最新', glyph('down')]);
+  const dock = el('div', { class: 'dock assistant-dock' }, [jump, composer]);
+  const history = el('button', { class: 'btn btn--sm', text: '历史', 'aria-haspopup': 'dialog',
+    onClick: () => showHistory(row => switchTo(row)) });
+  const reset = el('button', { class: 'btn btn--sm', text: '新对话', onClick: () => switchTo() });
+  page.append(topbar({ back: true, title: '事线对话', actions: [history, reset] }), welcome.node, unavailable, log, activity, error, dock);
+
   let scheduled = false;
+  let draftBusy = false;
   let planViews = new Map();
-  let renderedCount = -1;
-  let lastMessage = null;
-  disconnect = watchChat(() => {
+  let renderedCount = -1, lastMessage = null;
+  let follow = locating;
+  let previousY = 0;
+  window.addEventListener('scroll', () => {
+    const bottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 85;
+    if (bottom) follow = true;
+    else if (window.scrollY < previousY) follow = false;
+    previousY = window.scrollY;
+    jump.hidden = bottom || !chat.messages.length;
+  }, { passive: true, signal });
+  const unwatch = watchChat(() => {
     if (scheduled) return;
     scheduled = true;
     requestAnimationFrame(() => { scheduled = false; if (page.isConnected) paint(); });
   });
+  signal.addEventListener('abort', unwatch, { once: true });
 
+  function toLatest() {
+    follow = true;
+    jump.hidden = true;
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+    previousY = window.scrollY;
+  }
+  function switchTo(row) {
+    if (chat.busy || draftBusy) return;
+    if (row) resumeChat(row);
+    else newChat();
+    follow = true;
+    renderedCount = -1;
+    paint();
+    input.focus({ preventScroll: true });
+  }
   function sync() {
-    page.setAttribute('aria-busy', String(chat.busy));
+    const busy = chat.busy || draftBusy;
+    page.setAttribute('aria-busy', String(busy));
     page.dataset.dirty = String(!!input.value.trim());
-    sendButton.disabled = chat.busy || !input.value.trim() || !chat.config?.configured;
+    sendButton.disabled = busy || !input.value.trim() || !chat.config?.configured;
     stop.hidden = !chat.busy;
     sendButton.hidden = chat.busy;
-    reset.hidden = !chat.messages.length;
-    reset.disabled = chat.busy;
+    reset.hidden = !chat.messages.length && !input.value.trim();
+    history.hidden = !recentChats.length;
+    history.disabled = reset.disabled = busy;
+    mode.setValue(chat.readOnly ? 'view' : 'act');
+    mode.button.disabled = busy;
+    questions.hidden = !chat.messages.length;
+    retry.disabled = busy;
+    input.placeholder = chat.readOnly ? '继续问，或说说草案想怎么改…' : '问一问，或说说你要做的操作…';
     keyHint.textContent = chat.busy ? '回复时可先写下一条消息' : 'Enter 发送 · Shift + Enter 换行';
+    for (const view of planViews.values()) view.setBusy(busy);
   }
   function fit() {
     input.style.height = 'auto';
@@ -130,81 +136,104 @@ export async function render() {
     page.style.setProperty('--assistant-dock-height', `${dock.offsetHeight}px`);
   }
   function paint() {
-    const nearBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 160;
-    welcome.hidden = !!chat.messages.length;
-    start.hidden = !chat.config?.configured;
+    const showWelcome = !chat.messages.length;
+    const refreshWelcome = showWelcome && (welcome.node.hidden || renderedCount === -1);
+    welcome.node.hidden = !showWelcome;
+    if (refreshWelcome) welcome.update();
+    welcome.start.hidden = !chat.config?.configured;
     unavailable.hidden = !chat.config || chat.config.configured;
     activity.textContent = chat.busy ? chat.activity || '正在查看事线…' : '';
     activity.hidden = !activity.textContent;
     error.hidden = !chat.error;
     errorText.textContent = chat.error;
-    retry.hidden = chat.busy || !chat.config?.configured;
-    // 流式回复只更新正在生成的段落，避免每个字都重建整段历史和已确认的安排表。
+    retry.hidden = chat.busy;
+    retry.textContent = chat.messages.length && chat.config?.configured ? '继续回复' : '重新连接';
     if (renderedCount !== chat.messages.length || lastMessage !== chat.messages.at(-1)) {
       renderHistory();
       renderedCount = chat.messages.length;
       lastMessage = chat.messages.at(-1);
     }
     log.querySelector('.assistant-partial')?.remove();
-    if (chat.partial) log.appendChild(el('article', { class: 'assistant-partial assistant-message assistant-message--assistant' }, [richText(assistantText(chat.partial, { partial: true }))]));
-    for (const view of planViews.values()) view.setBusy(chat.busy);
+    if (chat.partial) log.append(el('article', { class: 'assistant-partial assistant-message assistant-message--assistant' },
+      [richText(assistantText(chat.partial, { partial: true }))]));
     if (input.value !== chat.draft) input.value = chat.draft;
     sync(); fit();
-    if (nearBottom && page.isConnected) requestAnimationFrame(() => {
-      if (page.isConnected) window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
-    });
+    if (follow && page.isConnected && !showWelcome) toLatest();
+    if (showWelcome) jump.hidden = true;
   }
   function renderHistory() {
-    log.replaceChildren();
-    // 每个日期只显示最新的一张草案，放在产生它的那一轮对话里。不同日期各留各的：
-    // 先排今天、再排明天时，今天那张还没保存也不会被明天那张挤掉。
-    const readTool = (message) => { try { return JSON.parse(message.content); } catch { return null; } };
-    const latestCall = new Map();
+    // 同一天只显示最新草案。工具调用编号只在单次请求内唯一，跨轮次用消息对象区分。
+    const results = new Map(), latest = new Map(), views = new Map();
     for (const message of chat.messages) {
-      const result = message.role === 'tool' ? readTool(message) : null;
-      if (result?.proposed && result.draft && !result.retryable) latestCall.set(result.draft.date, message.tool_call_id);
+      if (message.role !== 'tool') continue;
+      let result;
+      try { result = JSON.parse(message.content); } catch { continue; }
+      if (!result || result.retryable) continue;
+      results.set(message, result);
+      if (result.proposed && result.draft) latest.set(result.draft.date, message);
     }
-    const views = new Map();
-    for (const message of chat.messages) {
+    const fragment = document.createDocumentFragment();
+    for (const [i, message] of chat.messages.entries()) {
+      const key = 'assistant:' + i;
       if (message.role === 'tool') {
-        const result = readTool(message);
-        if (!result || result.retryable) continue;
+        const result = results.get(message);
+        if (!result) continue;
         if (result.proposed && result.draft) {
-          if (latestCall.get(result.draft.date) !== message.tool_call_id) continue;
-          const key = message.tool_call_id + JSON.stringify(result.draft);
-          const callId = message.tool_call_id;
-          const view = planViews.get(key) || scheduleDraftPreview(result.draft, {
-            saved: !!result.saved, basedOn: result.basedOn, onSaved: schedule => markScheduleSaved(callId, schedule),
+          if (latest.get(result.draft.date) !== message) continue;
+          const view = planViews.get(message) || scheduleDraftPreview(result.draft, {
+            saved: !!result.saved, basedOn: result.basedOn,
+            onSaved: schedule => markScheduleSaved(message, schedule),
+            onEdit: draft => reviseScheduleDraft(message, draft),
+            onBusy: busy => { draftBusy = busy; sync(); },
           });
-          views.set(key, view);
-          log.appendChild(view.node);
+          views.set(message, view);
+          fragment.append(view.node);
           continue;
         }
         if (!result.summary && !result.error) continue;
         const row = el('div', { class: 'assistant-result', dataset: { result: result.ok ? 'success' : result.cancelled ? 'cancelled' : 'error' } });
-        row.appendChild(result.ok && result.path
-          ? recordLink(result.summary + ' ›', result.path, `assistant:result:${message.tool_call_id}`)
+        row.append(result.ok && result.path
+          ? recordLink(result.summary + ' ›', result.path, key)
           : el('span', { text: result.summary || result.error }));
-        log.appendChild(row);
+        fragment.append(row);
       } else if (message.content?.trim()) {
-        log.appendChild(el('article', { class: `assistant-message assistant-message--${message.role}`,
-          'aria-label': message.role === 'user' ? '你' : '事线助手' }, [richText(message.role === 'assistant' ? assistantText(message.content) : message.content)]));
+        const user = message.role === 'user';
+        const body = user ? el('div', { class: 'assistant-message__text', text: message.content }) : richText(assistantText(message.content), key);
+        const acknowledgement = results.get(chat.messages[i - 1])?.ok && body.textContent.length < 40;
+        const showTools = !user && !message.tool_calls?.length && !acknowledgement;
+        fragment.append(el('article', { class: `assistant-message assistant-message--${message.role}`,
+          'aria-label': user ? '你' : '事线助手' }, [body, showTools ? answerTools(body, prepare) : null]));
       }
     }
+    log.replaceChildren(fragment);
     planViews = views;
   }
-  async function send(text) {
-    if (chat.busy || !text.trim()) return;
-    if (!chat.config?.configured) return;
-    await sendChat(text.trim());
+  function send() {
+    const text = input.value.trim();
+    if (chat.busy || draftBusy || !text || !chat.config?.configured) return;
+    follow = true;
+    sendChat(text);
+    input.value = chat.draft;
+    paint();
+  }
+  async function configure() {
+    try {
+      if (chat.error && !chat.config?.configured) chat.error = '';
+      await readAssistantConfig();
+    } catch (failure) {
+      if (!page.isConnected) return;
+      chat.error = failure.message;
+      paint();
+    }
   }
   paint();
   bindStickyTopbar(page);
-  readAssistantConfig().catch((failure) => {
+  configure();
+  requestAnimationFrame(() => {
     if (!page.isConnected) return;
-    chat.error = failure.message;
-    paint();
+    fit();
+    if (follow && chat.messages.length) toLatest();
+    else previousY = window.scrollY;
   });
-  requestAnimationFrame(() => { if (page.isConnected) fit(); });
   return page;
 }

@@ -82,3 +82,17 @@ export function slotConflict(items, time, except = -1) {
     return index !== except && b && a[0] < b[1] && b[0] < a[1];
   }) || null;
 }
+
+/** 从此刻到午夜的整段空档。时段不完整时不推断空闲。 */
+export function remainingGaps(schedule, events, from) {
+  const gaps = [];
+  let cursor = from;
+  for (const row of dailyScheduleRows(schedule, events)) {
+    if (row.cancelled) continue;
+    if (row.start == null || row.end == null || row.end > 1440 || row.start >= row.end) return null;
+    if (row.start > cursor) gaps.push([cursor, row.start]);
+    cursor = Math.max(cursor, row.end);
+  }
+  if (cursor < 1440) gaps.push([cursor, 1440]);
+  return gaps;
+}

@@ -4,6 +4,7 @@ import { confirmThreadsDeletion } from './components/thread-delete.js';
 import { entryPath, todoPath } from './router.js';
 import { rememberScheduleDraft } from './components/schedule.js';
 import { prepareScheduleDraft } from './schedule-data.js';
+import { parseYmd } from './format.js';
 import { ensureScheduleAvailable } from './study.js';
 import { executeStudyTool } from './study-actions.js';
 
@@ -112,14 +113,51 @@ function readRecords(args) {
   if (args.kind === 'entries') rows.sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || b.id - a.id);
   rows = rows.slice(offset, offset + limit).map((row) => {
     const { blob, data_base64, ...record } = row;
-    if (args.kind === 'threads') record.status = repo.getThread(row.id).status;
-    if (args.kind === 'entries') record.thread_ids = linked(row.id);
+    if (args.kind === 'threads') {
+      record.status = repo.getThread(row.id).status;
+      record.link = `#/thread/${row.id}`;
+    }
+    if (args.kind === 'todos') record.link = '#' + todoPath(row);
+    if (args.kind === 'entries') {
+      record.thread_ids = linked(row.id);
+      record.link = '#' + entryPath(row.id, record.thread_ids[0]);
+    }
     return record;
   });
   return { total, records: rows, next_offset: offset + limit < total ? offset + limit : null };
 }
 
-export async function executeAssistantTool(call, tools, { expectedRevision } = {}) {
+// 模型给的编号需要和当前清单核对。标题里的星期只限制自动建议，不改待办的截止日。
+function checkPlanTasks(draft, requestText) {
+  const previous = repo.scheduleOn(draft.date);
+  const todos = repo.listTodos().filter(todo => !todo.done);
+  const day = '日一二三四五六'[parseYmd(draft.date).getDay()];
+  const bad = [];
+  for (const item of draft.items) {
+    if (previous?.items.some(old => old.time === item.time && old.text === item.text && old.todo_id == item.todo_id)) continue;
+    const matches = todos.filter(row => row.title === item.text.trim());
+    const todo = item.todo_id ? repo.getTodo(item.todo_id) : matches.length === 1 ? matches[0] : null;
+    if (item.todo_id && (!todo || todo.done || repo.getThread(todo.thread_id)?.status === 'done' ||
+        (matches.length && !matches.includes(todo)) || (item.thread_id && todo.thread_id && item.thread_id !== todo.thread_id))) {
+      bad.push(`「${item.text}」的关联待办已完成、已失效或与名称、归属不符，请重新核对。`);
+      continue;
+    }
+    const hint = /^(?:每|本|这|下)?(?:周|星期|礼拜)([一二三四五六日天])(?![到至、和前后或一二三四五六日天])/.exec((todo?.title || item.text).trim());
+    const overrideDay = /忽略星期|不管星期|不考虑星期|提前到|挪到|挪至|改到|推到|移到|提前做/.test(requestText);
+    if (hint && hint[1].replace('天', '日') !== day && !overrideDay) {
+      bad.push(`「${todo?.title || item.text}」写明${hint[0]}，目标日是周${day}，请留到指定日期。`);
+      continue;
+    }
+    if (todo && !item.todo_id && (item.thread_id == null || item.thread_id === todo.thread_id)) item.todo_id = todo.id;
+  }
+  if (!bad.length) return;
+  const error = new Error(bad.join(' '));
+  error.outcome = { ok: false, retryable: true, code: 'schedule_todos', error: error.message,
+    instruction: '不要改写待办来绕过日期限制。移出不适合当天的任务，保留其余安排、用餐和休息，重新生成草案。' };
+  throw error;
+}
+
+export async function executeAssistantTool(call, tools, { expectedRevision, requestText = '', cancelled: isCancelled } = {}) {
   const { name, arguments: encoded } = call.function;
   const definition = tools.find((tool) => tool.function.name === name)?.function;
   if (!definition || !Object.hasOwn(ACTION_LABELS, name)) throw new Error('暂不支持这项操作。');
@@ -135,6 +173,7 @@ export async function executeAssistantTool(call, tools, { expectedRevision } = {
     throw error;
   }
   await repo.load();
+  if (isCancelled?.()) return { ok: false, cancelled: true, error: '操作已停止。' };
   if (['query_classrooms', 'get_timetable', 'create_course', 'update_course', 'delete_course'].includes(name)) return executeStudyTool(name, args);
   if (name === 'get_records') return { ok: true, ...readRecords(args) };
   if (name === 'get_schedules') return { ok: true, schedules: args.date
@@ -149,6 +188,7 @@ export async function executeAssistantTool(call, tools, { expectedRevision } = {
   switch (name) {
     case 'propose_schedule': {
       const draft = prepareScheduleDraft(args);
+      checkPlanTasks(draft, requestText);
       const basedOn = repo.scheduleOn(draft.date)?.updated_at || null;
       const availability = await ensureScheduleAvailable(draft);
       rememberScheduleDraft(draft, availability);

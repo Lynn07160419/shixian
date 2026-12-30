@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from server.assistant_service import Assistant, AssistantError, conversation, workspace
+from server.assistant_service import Assistant, AssistantError, conversation, pending_plans, today_gaps, workspace
 
 
 class Provider:
@@ -78,6 +78,102 @@ class AssistantTests(unittest.TestCase):
         self.assertNotIn("fixture-secret-key", json.dumps(request))
         context = json.loads(request["messages"][1]["content"].split("\n", 1)[1])
         self.assertEqual(context["timezone"], "Asia/Shanghai")
+
+    def test_priorities_use_active_candidates_and_current_week_in_shanghai(self):
+        now = datetime.fromisoformat('2030-02-06T12:00:00+08:00')
+        snapshot = {
+            "threads": [{"id": 1, "status": "active", "title": "样例"},
+                        {"id": 2, "status": "done", "title": "已完成样例"}],
+            "todos": [
+                {"id": 1, "thread_id": None, "title": "取样稿", "done": False},
+                {"id": 2, "thread_id": 1, "title": "周一交初稿", "done": False},
+                {"id": 3, "thread_id": 1, "title": "星期三复核", "done": False, "due_date": "2030-02-06"},
+                {"id": 4, "thread_id": 2, "title": "已归档", "done": False},
+                {"id": 5, "thread_id": 1, "title": "已完成", "done": True, "done_at": "2030-02-05T23:00:00Z"},
+            ],
+            "entries": [{"id": i, "content": str(i), "occurred_at": stamp} for i, stamp in enumerate([
+                "2030-01-10T02:00:00Z", "2030-01-30T15:59:59Z", "2030-01-30T16:00:00Z",
+                "2030-02-06T06:00:00Z", "2030-02-05T03:00:00Z"])],
+            "links": [{"thread_id": 1 if i != 4 else 2, "entry_id": i} for i in range(5)],
+            "attachments": [],
+        }
+        context = workspace(snapshot, now=now, intent='priorities')
+        self.assertEqual(context["today_todo_ids"], [3, 1])
+        self.assertEqual([todo["link"] for todo in context["open_todos"]], ["#/thread/1/todos?todo=3", "#/?todo=1"])
+        self.assertEqual([item["link"] for item in context["recent_entries"]], ["#/thread/1/records?entry=2"])
+        self.assertEqual([thread["id"] for thread in context["threads"]], [1])
+        self.assertEqual(context["completed_this_week"], [])
+        normal = workspace(snapshot, now=now)
+        self.assertEqual([item["id"] for item in normal["completed_this_week"]], [5])
+        self.assertEqual(len(normal["recent_entries"]), 5)
+        self.assertEqual(len(normal["open_todos"]), 3)
+
+    def test_remaining_time_merges_overlaps_skips_cancelled_and_requires_complete_calendar(self):
+        now = datetime.fromisoformat('2030-02-06T12:00:00+08:00')
+        day = '2030-02-06'
+        calendar = {"connected": True, "start": day, "end": day, "events": [
+            {"date": day, "start_time": "13:00", "end_time": "14:10"},
+            {"date": day, "start_time": "13:40", "end_time": "15:00"},
+            {"date": day, "start_time": "15:05", "end_time": "15:30", "cancelled": True},
+        ]}
+        plan = {"items": [{"time": "11:40–12:20"}, {"time": "15:40-16:40"}]}
+        self.assertEqual(today_gaps(now, calendar, plan), [
+            {"time": "12:20–13:00", "minutes": 40}, {"time": "15:00–15:40", "minutes": 40},
+            {"time": "16:40–24:00", "minutes": 440}])
+        self.assertIsNone(today_gaps(now, {**calendar, "event_count": 5}, plan))
+        self.assertIsNone(today_gaps(now, None, plan))
+        self.assertIsNone(today_gaps(now, calendar, {"items": [{"time": "傍晚"}]}))
+
+    def test_shortcut_does_not_reuse_a_previous_answer_and_cannot_invoke_tools(self):
+        self.assistant.opener = Provider(stream([
+            {"choices": [{"delta": {"content": "暂无待办。"}, "finish_reason": "stop"}]},
+        ]))
+        snapshot = {key: [] for key in ("threads", "entries", "links", "todos", "attachments")}
+        messages = [{"role": "user", "content": "早先的问题"}, {"role": "assistant", "content": "过期的建议"},
+                    {"role": "user", "content": "先做什么", "intent": "priorities"}]
+        list(self.assistant.stream(messages, snapshot, 1))
+        payload = self.assistant.opener.requests[0]
+        self.assertEqual(payload["tool_choice"], "none")
+        self.assertEqual(len(payload["messages"]), 3)
+        self.assertNotIn("过期的建议", str(payload["messages"]))
+        self.assertNotIn("add_todo", [tool["function"]["name"] for tool in payload["tools"]])
+
+    def test_followups_have_one_latest_entry_per_waiting_branch_and_weekly_uses_seven_days(self):
+        now = datetime.fromisoformat('2030-02-06T12:00:00+08:00')
+        snapshot = {
+            "threads": [{"id": 1, "status": "waiting", "title": "集合"},
+                        {"id": 2, "status": "waiting", "parent_id": 1, "title": "复核", "waiting_since": "2030-02-02"},
+                        {"id": 3, "status": "waiting", "title": "确认", "waiting_since": "2030-01-12"}],
+            "todos": [], "attachments": [],
+            "entries": [{"id": i, "content": str(i), "occurred_at": stamp} for i, stamp in enumerate([
+                "2030-01-11T01:00:00Z", "2030-02-05T01:00:00Z", "2030-02-02T01:00:00Z"])],
+            "links": [{"entry_id": 0, "thread_id": 3}, {"entry_id": 1, "thread_id": 2}, {"entry_id": 2, "thread_id": 2}],
+        }
+        follow = workspace(snapshot, now=now, intent='followups')
+        self.assertEqual([row['id'] for row in follow['threads']], [3, 2])
+        self.assertEqual([row['id'] for row in follow['recent_entries']], [1, 0])
+        weekly = workspace(snapshot, now=now, intent='weekly')
+        self.assertEqual([row['id'] for row in weekly['recent_entries']], [1, 2])
+
+    def test_read_only_turn_rejects_model_writes_even_if_it_returns_one(self):
+        self.assistant.opener = Provider(stream([
+            {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call-1",
+                "function": {"name": "add_todo", "arguments": '{"title":"样例"}'}}]}, "finish_reason": "tool_calls"}]},
+        ]))
+        snapshot = {key: [] for key in ("threads", "entries", "links", "todos", "attachments")}
+        with self.assertRaises(AssistantError) as caught:
+            list(self.assistant.stream([{"role": "user", "content": "只看待办", "read_only": True}], snapshot, 1))
+        self.assertEqual(caught.exception.code, "model_protocol")
+        names = {tool["function"]["name"] for tool in self.assistant.opener.requests[0]["tools"]}
+        self.assertEqual(names, {"query_classrooms", "get_records", "get_timetable", "get_schedules", "propose_schedule"})
+
+    def test_pending_plans_only_consider_latest_revision_per_day(self):
+        def plan(day, text, saved=False):
+            result = {"proposed": True, "draft": {"date": day, "title": text}, "saved": saved}
+            return {"role": "tool", "content": json.dumps(result)}
+        messages = [plan("2030-02-06", "初版"), plan("2030-02-07", "第二天"),
+                    plan("2030-02-08", "第三天"), plan("2030-02-06", "修改版"), plan("2030-02-07", "保存版", True)]
+        self.assertEqual([row["title"] for row in pending_plans(messages)], ["修改版", "第三天"])
 
     def test_reusing_friday_chat_refreshes_the_date_after_shanghai_midnight(self):
         self.assistant.opener = Provider(stream([

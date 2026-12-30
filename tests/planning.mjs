@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { weekOf, dayName, freeSlot, groupTasks, slotConflict, suggestedDay, upcomingDays, validDay } from '../src/planning.js';
+import { weekOf, dayName, freeSlot, remainingGaps, groupTasks, slotConflict, suggestedDay, upcomingDays, validDay } from '../src/planning.js';
 
 test('周一到周日跨年连续，日期快捷键去重', () => {
   assert.deepEqual(weekOf('2027-01-03'), [
@@ -8,6 +8,16 @@ test('周一到周日跨年连续，日期快捷键去重', () => {
   ]);
   assert.equal(dayName('2027-01-01', '2026-12-30'), '2027 年 1 月 1 日 周五');
   assert.deepEqual(upcomingDays('2027-01-03').map(([, day]) => day), ['2027-01-03', '2027-01-04', '2027-01-05']);
+});
+
+test('对话空档扣除跨过当前时刻的已排任务与重叠课程，停课不占用', () => {
+  const date = '2030-02-06';
+  const rows = [{ date, start_time: '13:00', end_time: '14:10' },
+    { date, start_time: '13:40', end_time: '15:00' }, { date, start_time: '15:05', end_time: '15:30', cancelled: true }];
+  const schedule = { date, items: [{ time: '11:40–12:20' }, { time: '15:40-16:40' }] };
+  assert.deepEqual(remainingGaps(schedule, rows, 720), [[740, 780], [900, 940], [1000, 1440]]);
+  assert.equal(remainingGaps({ date, items: [{ time: '傍晚' }] }, rows, 720), null);
+  assert.deepEqual(remainingGaps({ date, items: [{ time: '18:00–24:00' }] }, rows, 1090), []);
 });
 
 test('只识别开头的明确日期，区分上文、本周和下周', () => {

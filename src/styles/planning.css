@@ -89,3 +89,12 @@
 .due-pick input { width: 19px; height: 19px; margin: 0; }
 .due-pick small { display: block; font-size: 13px; color: var(--ink-3); }
 .due-pick:has(:checked) { color: var(--accent); }
+
+.task-filter { display: flex; align-items: center; gap: 12px; }
+.task-filter .task-find { flex: 1; min-width: 0; }
+.task-filter .task-search { min-width: 0; }
+.task-plan-filter { flex: none; min-height: 44px; }
+@media (max-width: 380px) {
+  .task-filter .task-find { padding-inline: 7px; gap: 5px; }
+  .task-filter .task-search::placeholder { font-size: 14px; }
+}

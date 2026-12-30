@@ -253,6 +253,20 @@ async function run() {
     equal(repo.scheduleOn(target).items[1], { ...repo.scheduleOn(target).items[1], ...item, done: true, time: '09:30–10:30' });
     equal(repo.getTodo(todo.id).due_date, date);
   });
+  await test('排周三时拦下周一任务、已完成待办和错误关联，唯一同名待办自动定位', async () => {
+    const monday = await repo.addTodo(null, '周一交初稿');
+    const done = await repo.addTodo(null, '已交稿');
+    await repo.updateTodo(done.id, { done: true });
+    const task = await repo.addTodo(null, '校对文稿');
+    const plan = (text, todo_id) => ({ date: '2030-02-06', title: '样例安排', items: [{ time: '09:00–09:30', text, todo_id }] });
+    await rejects(() => assistantAction('propose_schedule', plan('交初稿', monday.id)), '周三');
+    await rejects(() => assistantAction('propose_schedule', plan('周一交初稿')), '周一');
+    await rejects(() => assistantAction('propose_schedule', plan('校对文稿', monday.id)), '核对');
+    await rejects(() => assistantAction('propose_schedule', plan('已交稿', done.id)), '已完成');
+    const result = await assistantAction('propose_schedule', plan('校对文稿'));
+    equal(result.draft.items[0].todo_id, task.id);
+    equal(repo.listSchedules(), []);
+  });
   await test('已在别处改过同日安排，重新打开对话仍不能用旧草案覆盖', async () => {
     const date = '2030-02-04';
     const draft = { date, title: '样例安排', items: [{ time: '09:00–09:30', text: '准备' }] };

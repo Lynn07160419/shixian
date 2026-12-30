@@ -9,6 +9,7 @@ const errors = {
   assistant_config: '请检查接口地址、模型名称和 API Key。',
   assistant_storage: '模型配置暂时无法保存，请稍后重试。',
   model_credentials: 'API Key 未通过验证，请检查密钥或模型使用权限。',
+  model_limit: '模型调用已达限额，请稍后重试或检查账户额度。',
   model_rate_limit: '模型调用已达限额，请稍后重试或检查账户额度。',
   model_request: '模型没有接受这次请求，请检查接口地址和模型名称。',
   model_unavailable: '暂时连不上模型，可以稍后继续。',
@@ -18,7 +19,10 @@ const errors = {
   conversation_large: '这段对话较长，请开启新对话继续处理。',
 };
 const listeners = new Set();
-export const chat = { messages: [], draft: '', busy: false, activity: '', partial: '', error: '', config: null };
+const reviewTools = new Set(['get_timetable', 'get_schedules', 'get_records', 'query_classrooms', 'propose_schedule']);
+const historyLimit = 8;
+export const recentChats = [];
+export const chat = { messages: [], draft: '', readOnly: false, intent: '', busy: false, activity: '', partial: '', error: '', config: null };
 let controller = null;
 let stopping = false;
 
@@ -26,6 +30,9 @@ try {
   const saved = JSON.parse(sessionStorage.getItem(storageKey) || '{}');
   if (Array.isArray(saved.messages)) chat.messages = saved.messages;
   if (typeof saved.draft === 'string') chat.draft = saved.draft;
+  chat.readOnly = saved.readOnly === true;
+  chat.intent = saved.intent || '';
+  if (Array.isArray(saved.history)) recentChats.push(...saved.history.filter(row => Array.isArray(row?.messages)).slice(0, historyLimit));
   const pending = new Map();
   for (const message of chat.messages) {
     for (const call of message.tool_calls || []) pending.set(call.id, call);
@@ -33,15 +40,26 @@ try {
   }
   for (const id of pending.keys()) chat.messages.push({ role: 'tool', tool_call_id: id,
     content: JSON.stringify({ ok: false, cancelled: true, error: '页面重新打开，已停止未完成的操作，请核对当前记录。' }) });
+  if (typeof saved.error === 'string') chat.error = saved.error;
   if (chat.messages.length && chat.messages.at(-1).role !== 'assistant') {
     chat.error = '上次对话尚未完成。可以继续回复，或发送新消息核对当前记录。';
   }
   if (chat.messages.at(-1)?.role === 'assistant' && hasProtocol(chat.messages.at(-1).content)) chat.error = errors.model_protocol;
 } catch { /* A new conversation can still run when session storage is unavailable. */ }
 
+function activeChat() {
+  const { messages, draft, readOnly, intent, error } = chat;
+  return { messages, draft, readOnly, intent, error };
+}
+
 function save() {
-  try { sessionStorage.setItem(storageKey, JSON.stringify({ messages: chat.messages, draft: chat.draft })); }
-  catch { /* Keep the active conversation in memory. */ }
+  // 只在当前标签页保留。存储空间不足时，优先保存正在写的这段对话。
+  for (let count = recentChats.length; count >= 0; count--) {
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify({ ...activeChat(), history: recentChats.slice(0, count) }));
+      return;
+    } catch (error) { if (error.name !== 'QuotaExceededError') break; }
+  }
 }
 
 function notify() { for (const listener of listeners) listener(chat); }
@@ -51,11 +69,28 @@ export function watchChat(listener) {
   return () => listeners.delete(listener);
 }
 
-export function setChatDraft(value) { chat.draft = value; save(); }
+export function setChatDraft(value, { readOnly = chat.readOnly, intent = '' } = {}) {
+  chat.draft = value;
+  chat.readOnly = readOnly;
+  chat.intent = intent;
+  save();
+}
 
-export function markScheduleSaved(callId, schedule) {
-  const message = chat.messages.find(row => row.role === 'tool' && row.tool_call_id === callId);
-  if (!message) return;
+export function setReviewMode(value) {
+  chat.readOnly = value;
+  if (!value) chat.intent = '';
+  save(); notify();
+}
+
+export function reviseScheduleDraft(message, draft) {
+  if (!chat.messages.includes(message)) return;
+  const result = JSON.parse(message.content);
+  message.content = JSON.stringify({ ...result, draft, edited: true });
+  save();
+}
+
+export function markScheduleSaved(message, schedule) {
+  if (!message || !chat.messages.includes(message)) return;
   const result = JSON.parse(message.content);
   message.content = JSON.stringify({ ...result, saved: { id: schedule.id, date: schedule.date, updated_at: schedule.updated_at } });
   save(); notify();
@@ -99,6 +134,19 @@ export async function configureAssistant(config) {
   return chat.config;
 }
 
+// 只截断请求里的完整旧轮次，不能把工具调用和它的结果拆开。界面保留完整对话。
+export function requestHistory(messages) {
+  let bytes = 0, first = messages.length;
+  const encoder = new TextEncoder();
+  for (let i = messages.length - 1; i >= 0; i--) {
+    bytes += encoder.encode(JSON.stringify(messages[i])).byteLength + 1;
+    if (messages.length - i > 280 || bytes > 1800000) break;
+    if (messages[i].role === 'user') first = i;
+  }
+  if (first === messages.length) throw new Error(errors.conversation_large);
+  return messages.slice(first);
+}
+
 async function requestReply(finalOnly) {
   controller = new AbortController();
   const requestController = controller;
@@ -106,7 +154,7 @@ async function requestReply(finalOnly) {
   try {
     const response = await call('', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: chat.messages, final_only: finalOnly }), signal: controller.signal,
+      body: JSON.stringify({ messages: requestHistory(chat.messages), final_only: finalOnly }), signal: controller.signal,
     });
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -140,8 +188,13 @@ export async function sendChat(text) {
   const content = text.trim();
   if (!content || content.length > 12000 || chat.busy) return;
   if (!chat.config?.configured) throw new Error(errors.assistant_not_configured);
-  chat.messages.push({ role: 'user', content, sent_at: new Date().toISOString() });
+  const priorityQuestion = /^(?:我|今天|现在|应该|该|要|可以)*先做(?:什么|啥|哪几件事|哪三件事)[？?。]?$/.test(content);
+  const intent = priorityQuestion ? 'priorities' : chat.intent;
+  const readOnly = chat.readOnly || !!intent || /只给建议|只做回顾|只起草|只读查询|不(要)?(修改|改动|写入|保存)任何记录/.test(content);
+  chat.messages.push({ role: 'user', content, sent_at: new Date().toISOString(), read_only: readOnly,
+    ...(intent ? { intent } : {}) });
   chat.draft = '';
+  chat.intent = '';
   save();
   return continueChat();
 }
@@ -149,7 +202,9 @@ export async function sendChat(text) {
 export async function continueChat() {
   if (chat.busy || !chat.messages.length) return;
   if (chat.messages.at(-1).role === 'assistant' && hasProtocol(chat.messages.at(-1).content)) {
-    chat.messages.push({ role: 'user', content: '请继续处理上一条尚未完成的请求，重新整理安排；不要重复已经成功的操作。', sent_at: new Date().toISOString() });
+    const last = chat.messages.findLast(row => row.role === 'user');
+    chat.messages.push({ role: 'user', content: '请继续处理上一条尚未完成的请求，重新整理安排；不要重复已经成功的操作。',
+      read_only: last?.read_only === true, sent_at: new Date().toISOString() });
     save();
   }
   stopping = false;
@@ -158,7 +213,8 @@ export async function continueChat() {
   let finalOnly = false;
   let scheduleRetries = 0;
   let repairingSchedule = false;
-  const repairTools = new Set(['get_timetable', 'get_schedules', 'get_records', 'query_classrooms', 'propose_schedule']);
+  const question = chat.messages.findLast(row => row.role === 'user');
+  const review = question?.read_only === true;
   notify();
   try {
     for (let round = 0; round < 13 && !stopping; round++) {
@@ -177,24 +233,25 @@ export async function continueChat() {
       for (const tool of calls) {
         let outcome;
         if (stopping || finalOnly) outcome = { ok: false, cancelled: true, error: '后续操作已停止。' };
-        else if (repairingSchedule && !repairTools.has(tool.function.name)) {
-          outcome = { ok: false, error: '正在调整安排，其他课表和记录没有改动。请先完成这份安排。' };
+        else if ((review || repairingSchedule) && !reviewTools.has(tool.function.name)) {
+          outcome = { ok: false, error: review ? '本轮只读，未改动记录。如需执行操作，请切换模式后再发送。'
+            : '正在调整安排，其他课表和记录没有改动。请先完成这份安排。' };
         }
         else {
           chat.activity = `正在${ACTION_LABELS[tool.function.name] || '处理'}…`;
           notify();
           try {
-            await repo.load();
             if (stopping) outcome = { ok: false, cancelled: true, error: '操作已停止。' };
             else {
-              outcome = await executeAssistantTool(tool, chat.config.tools, { expectedRevision: revision });
+              outcome = await executeAssistantTool(tool, chat.config.tools, { expectedRevision: revision, requestText: question?.content, cancelled: () => stopping });
               if (outcome.modified) revision = repo.revision();
             }
           } catch (error) { outcome = error.outcome || { ok: false, error: error.message || '这次操作没有完成。' }; }
         }
         if (outcome.retryable && ++scheduleRetries <= 2) repairingSchedule = true;
         else {
-          if (outcome.retryable) outcome = { ...outcome, retryable: false, error: '这份安排仍有需要调整的时段或时长，可以继续告诉我怎么改。' };
+          if (outcome.retryable) outcome = { ...outcome, retryable: false,
+            error: outcome.code === 'schedule_todos' ? outcome.error : '这份安排仍有需要调整的时段或时长，可以继续告诉我怎么改。' };
           finalOnly ||= !outcome.ok;
         }
         chat.messages.push({ role: 'tool', tool_call_id: tool.id, content: JSON.stringify(outcome) });
@@ -220,11 +277,25 @@ export function stopChat() {
   controller?.abort();
 }
 
+function switchChat(next) {
+  if (chat.messages.length || chat.draft.trim()) recentChats.unshift(activeChat());
+  recentChats.splice(historyLimit);
+  Object.assign(chat, next, { partial: '', activity: '' });
+  save(); notify();
+}
+
 export function newChat() {
-  if (chat.busy) return;
-  chat.messages = [];
-  chat.draft = '';
-  chat.error = '';
-  save();
-  notify();
+  if (!chat.busy) switchChat({ messages: [], draft: '', readOnly: false, intent: '', error: '' });
+}
+
+export function resumeChat(row) {
+  if (chat.busy || !recentChats.includes(row)) return;
+  recentChats.splice(recentChats.indexOf(row), 1);
+  switchChat(row);
+}
+
+export function forgetChat(row) {
+  if (!recentChats.includes(row)) return;
+  recentChats.splice(recentChats.indexOf(row), 1);
+  save(); notify();
 }

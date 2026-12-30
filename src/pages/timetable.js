@@ -23,7 +23,7 @@ export async function render({ query = new URLSearchParams() } = {}) {
     paint();
   } });
   const chat = el('button', { class: 'btn btn--primary', text: '和 AI 调整课表', onClick: () => {
-    askAssistant(`帮我查看 ${date} 的课表，我想调整课程或有事时间。`);
+    askAssistant(`帮我查看 ${date} 的课表，我想调整课程或有事时间。`, { readOnly: false });
   } });
   page.append(topbar({ back: true, title: '课表', actions: [chat], backFallback: () => `/schedules?date=${date}` }),
     el('div', { class: 'timetable-tools' }, [dateInput,

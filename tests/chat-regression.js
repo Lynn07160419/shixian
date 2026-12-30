@@ -1,5 +1,5 @@
 import * as repo from '../src/repo.js';
-import { chat, sendChat, continueChat, newChat } from '../src/assistant.js';
+import { chat, sendChat, continueChat, newChat, requestHistory } from '../src/assistant.js';
 import { render, destroy } from '../src/pages/assistant.js';
 import { closeSheets } from '../src/ui.js';
 
@@ -35,6 +35,12 @@ window.fetch = async (resource, options = {}) => {
     if (method === 'GET') return Response.json({ configured: true, tools });
     const body = JSON.parse(options.body); posts.push(body);
     const index = posts.length;
+    if (mode === 'followups') return reply({ content: '等待确认样稿\n> 想请你确认一下样稿，今天方便看吗？' });
+    if (mode === 'read-only' && index === 1) return reply({ content: '', tool_calls: [{ id: 'try-write', type: 'function',
+      function: { name: 'add_todo', arguments: JSON.stringify({ title: '不能写入' }) } }] });
+    if (mode === 'links') return reply({ content:
+      '### 建议\n1. **[待办「校对样稿」](#/inbox)**\n2. [归档资料](#/thread/13?todo=13)\n\n[不存在的记录](#/?todo=777)\n\n<script>示例</script>' });
+    if (mode === 'long') return reply({ content: '样例进展\n'.repeat(35) + '本轮结束。' });
     if (mode.startsWith('rooms')) {
       if (index === 1) return reply({ content: '', tool_calls: [{ id: 'rooms-query', type: 'function', function: {
         name: 'query_classrooms', arguments: JSON.stringify({ date, start_time: '14:50', end_time: '15:10', buildings: ['二教'], min_seats: 30 }),
@@ -147,6 +153,115 @@ await test('快捷问题只填草稿，取消替换后保留原文', 'inline', a
   document.querySelector('.sheet button[aria-label="关闭"]').click();
   await wait(() => !document.querySelector('.sheet'));
   assert(before === input.value && chat.draft === before && posts.length === 0);
+});
+const findButton = (node, text) => [...node.querySelectorAll('button')].find(button => button.textContent === text);
+const inputText = value => {
+  const input = document.querySelector('.assistant-input');
+  input.value = value; input.dispatchEvent(new Event('input'));
+};
+await test('先做什么启用只读，工具越权时网页也会拦截，能在本轮结束后切换权限', 'read-only', async () => {
+  document.querySelectorAll('.assistant-intents button')[1].click();
+  assert(chat.readOnly);
+  findButton(document, '发送').click();
+  assert(!document.querySelector('.assistant-input').value);
+  await wait(() => !chat.busy && posts.length === 2);
+  const last = posts[0].messages.at(-1);
+  assert(last.read_only && last.intent === 'priorities');
+  assert(posts[1].final_only && JSON.parse(posts[1].messages.at(-1).content).error.includes('只读'));
+  const menu = document.querySelector('.assistant-composer .choice-menu__button');
+  await wait(() => !menu.disabled);
+  menu.click();
+  document.querySelector('.choice-menu__option[value="act"]').click();
+  assert(!chat.readOnly && !chat.intent);
+});
+await test('跟进回复会单独显示每句草稿，选常用问题可以改问本周进展', 'followups', async () => {
+  document.querySelectorAll('.assistant-intents button')[2].click();
+  findButton(document, '发送').click();
+  await wait(() => document.querySelector('blockquote button'));
+  assert(posts[0].messages[0].intent === 'followups' && posts[0].messages[0].read_only);
+  assert(document.querySelector('blockquote span').textContent === '想请你确认一下样稿，今天方便看吗？');
+  findButton(document, '常用问题').click();
+  document.querySelectorAll('.sheet .assistant-intents button')[3].click();
+  assert(chat.readOnly && chat.intent === 'weekly' && posts.length === 1);
+});
+await test('替换前列出会被移除的已保存内容，取消后不影响原表', 'inline', async () => {
+  snapshot.schedules = [{ ...plan('15:00–16:00', '保留任务'), id: 9, created_at: '2030-02-01T00:00:00Z',
+    updated_at: '2030-02-02T00:00:00Z', items: [{ time: '15:00–16:00', text: '保留任务', done: false }] }];
+  revision++;
+  await sendChat('重排今天'); await wait(() => card() && !card().querySelector('button').disabled);
+  assert(card().querySelector('.draft-warning').textContent.includes('保留任务'));
+  save(); await wait(() => document.querySelector('.sheet'));
+  assert(document.querySelector('.sheet').textContent.includes('15:00–16:00 保留任务'));
+  findButton(document.querySelector('.sheet'), '取消').click();
+  await wait(() => !document.querySelector('.sheet') && !card().querySelector('button').disabled);
+  assert(!writes && repo.scheduleOn(date).items[0].text === '保留任务');
+});
+await test('回复里的旧收件箱链接直接定位随手待办，失效链接不能点，原始内容不会解析成 HTML', 'links', async () => {
+  snapshot.todos = ['校对样稿', '归档资料'].map((title, i) => ({
+    id: 12 + i, title, thread_id: null, due_date: null, done: false, done_at: null, sort_order: 0, created_at: '2030-01-01T00:00:00Z',
+  }));
+  try {
+    revision++;
+    await repo.load();
+    await sendChat('先做什么');
+    await wait(() => document.querySelector('.answer-tools'));
+    const text = document.querySelector('.assistant-message--assistant .assistant-message__text');
+    assert(text.querySelector('strong a')?.getAttribute('href') === '#/?todo=12');
+    assert(text.querySelectorAll('a').length === 2 && text.querySelectorAll('li a')[1].getAttribute('href') === '#/?todo=13');
+    assert(!text.querySelector('script') && text.textContent.includes('<script>'));
+    findButton(document, '给这几项排时间').click();
+    assert(chat.draft.includes('校对样稿') && chat.draft.includes('归档资料') && chat.readOnly && posts.length === 1);
+    findButton(document, '记成待办').click();
+    document.querySelector('.sheet .chat-choice').click();
+    assert(document.querySelector('.sheet [aria-label="待办内容"]').value === '待办「校对样稿」');
+    closeSheets();
+  } finally { snapshot.todos = []; }
+});
+await test('手动微调可撤销，新对话保留草稿和安排，恢复后继续询问会带上修改后的内容', 'inline', async () => {
+  await sendChat('排一份安排'); await wait(() => card() && !card().querySelector('button').disabled);
+  findButton(card(), '微调').click();
+  const edit = async value => {
+    card().querySelector('button.slot-edit').click();
+    const panel = document.querySelector('.sheet');
+    assert(!panel.querySelector('[aria-label="安排日期"]'));
+    panel.querySelector('[aria-label="安排内容"]').value = value;
+    findButton(panel, '更新草案').click();
+    await wait(() => !document.querySelector('.sheet') && card().textContent.includes(value));
+  };
+  await edit('新任务');
+  findButton(card(), '撤销调整').click();
+  await wait(() => card().textContent.includes('测试任务') && !card().textContent.includes('新任务'));
+  await edit('再次修改的任务');
+  inputText('再给我留半小时');
+  findButton(document, '新对话').click();
+  assert(!chat.draft && !chat.messages.length);
+  findButton(document, '历史').click();
+  document.querySelector('.chat-history__open').click();
+  assert(chat.draft === '再给我留半小时' && card().textContent.includes('再次修改的任务'));
+  findButton(document, '发送').click();
+  await wait(() => !chat.busy && posts.length === 3);
+  const result = JSON.parse(posts.at(-1).messages.find(row => row.role === 'tool').content);
+  assert(result.edited && !result.saved && result.draft.items[0].text === '再次修改的任务');
+});
+await test('从上文发送新问题会跟到最新回复，常用问题仍可以打开', 'long', async () => {
+  inputText('第一条问题'); findButton(document, '发送').click();
+  await wait(() => document.querySelector('.answer-tools'));
+  window.scrollTo(0, 0);
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  inputText('下一条问题'); findButton(document, '发送').click();
+  await wait(() => document.querySelectorAll('.answer-tools').length === 2);
+  assert(document.querySelector('.assistant-message:last-child').getBoundingClientRect().bottom <= window.innerHeight);
+  findButton(document, '常用问题').click();
+  assert(document.querySelectorAll('.sheet .assistant-intents button').length === 4);
+  closeSheets();
+});
+await test('长对话只裁掉完整旧轮次，保留当前工具调用及其结果', 'legacy', async () => {
+  const history = Array.from({ length: 100 }, (_, i) => [{ role: 'user', content: String(i) },
+    { role: 'assistant', content: '', tool_calls: [{ id: String(i) }] },
+    { role: 'tool', tool_call_id: String(i), content: '{}' }]).flat();
+  const output = requestHistory(history);
+  assert(output.length <= 280 && output[0].role === 'user' && output.at(-1).tool_call_id === '99');
+  assert(output.length % 3 === 0 && history.length === 300);
 });
 await test('安排直接留在对话中，不等待确认就能继续聊天', 'inline', async () => {
   await sendChat('给我一张全天表'); await wait(() => !!card());

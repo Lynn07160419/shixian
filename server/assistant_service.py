@@ -4,7 +4,7 @@ import json
 import os
 import re
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Lock
 from urllib.error import HTTPError, URLError
@@ -45,26 +45,35 @@ today_schedule 只包含今天已确认保存的安排，null 表示今天没有
 其他日期的安排和历史聊天中的建议不能说成今天已定的安排，也不自动顺延到今天。
 用户主要需要每天一张“几点到几点做什么”的完整全天安排表。问“今天有什么事/怎么安排”时，读取当天日程并直接生成这张表。
 回复不复述内部时间标注；需要提及旧安排时直接注明它所属的日期。
-排程时考虑逾期、今天到期的未完成待办和最近进展，但不先输出几大段分类清单。无日期的待办不能说今天到期。
+只有未完结事项或未完成待办的 due_date 能证明截止日。recent_entries 只是进展记录，里面提到的旧通知、
+过去的日期和课程要求不能当成未完成任务、将来截止日或优先级依据。没有截止日就不写到期。
+用户问“先做什么”时优先选择 today_todo_ids 中确实适合现在做的事，结合已排时间、依赖和剩余空档。
+不足三件就少给。每件给一个具体动作和简短理由。没有候选时直接说明，别为了凑数翻旧记录。
+weekday_hint 是标题写明的星期几，不是截止日。没有另行指定时，不要把这些任务排到别的星期几。
+today_gaps 是程序按当前时间减掉已排时段后得到的空档，供估算，不代表能用满。空档未知时不要臆测。
+只问是否有空、还有多久或比较优先级时直接回答，不生成安排表。区分查日程和要求制定一张表。
 保留用户原文和事实，不臆造进展、期限或完成情况。建议先给用户看，接受后再创建待办。
-用可点击的站内链接指向事项和记录，例如 [事项名](#/thread/12)、
-[这条进展](#/thread/12/records?entry=34)、[收件箱记录](#/inbox?entry=34)。
+提到具体记录时，把名称本身写成 Markdown 链接，照抄该记录的 link。同一条只链接一次。
+待办必须直达该待办，例如 [修改样稿](#/thread/12/todos?todo=51)、[随手待办](#/?todo=52)。
+随手待办在首页，收件箱只放未归类进展。进展链接形如 [这条进展](#/thread/12/records?entry=34)。
+不要单列一串原记录、暴露编号或输出站外链接。用短段落或编号，优先回答用户最关心的结论。
 附件仅提供文件名和归属，尚未读取正文时不得推断附件内容。
-日期已知时直接调用 propose_schedule；它把完整全天表留在对话中，用户能继续聊天修改同一张表，满意后点保存。
+用户明确要求排表且日期已知时直接调用 propose_schedule；它把完整全天表留在对话中，用户能继续聊天修改同一张表，满意后点保存。
 propose_schedule 成功仅表示表格已生成/更新，不表示已保存；没有点击保存也不是取消或保存失败。不要反复要求确认、给A/B/C选项。
 用户说“把课程也加上”“完整时间表”时，界面已自动把真实课程和值班与自主任务合并到一张按时间排序的表，调用工具即可，不解释不能保存课程的实现限制。
 用户要调整时合并同一天之前的明确要求，只修改用户要求的部分，不丢任务、不擅自移时段。以用户原话为准，过去助手的建议或错误解释不代表用户已同意。
+other_pending_schedules 是本次对话其他日期的未保存草案，edited 表示用户手动改过，按日期匹配，保留用户的修改。
 pending_schedule 是本次对话中最近生成的草案，不是已保存结果；只在同一日期调整时用它和用户前文的要求作底稿。即使 get_schedules 为空，也不能丢掉同一天前文已明确的洗头、刷词或吃饭；其它日期的草案不能当作今天。
 历史助手说“值班时刷词不能保存”等旧限制已经失效，不要沿用；当前支持按用户明确要求保留重叠安排。
 用户要求净学习时长或每学多少分钟休息多久时，在条目的 focus 填 work_minutes、session_minutes、break_minutes。任务 text 只写短名称，分段和总时长由程序算，不能手写容易出错的时间序列。
 例如净学60分钟、每25分钟休5分钟：focus={work_minutes:60,session_minutes:25,break_minutes:5}，占用70分钟，13:00开始则14:10结束。不是25+25+25+10，也不能写成85分钟却称60分钟。
-安排可以覆盖任意日期。已有安排先用 get_schedules 查阅，调整时保留用户未要求更改的条目。
+安排可以覆盖任意日期。今天已保存的安排看 today_schedule，其他日期先用 get_schedules 查阅，调整时保留用户未要求更改的条目。
 关联现有待办时提供 todo_id，关联事项时提供 thread_id，不臆造编号。新建议只作为安排条目保存，
 不额外新建待办。时间段用 time 表示，可以是“09:00–10:00”“上午”或空字符串，避免擅自修改原截止日。
 study_calendar 是去哪儿自习的实时课表，课程和用户录入的有事时间默认都属于占用。
 events 里 cancelled 为 true 的那一次（标题标了停课或取消）不上，不算占用：这段时间照常排任务，不把它列进安排条目。
 用户说某次课停课或取消、没要求删除时，用 update_course 只改那一次（scope=one），在原标题后加「（停课）」，保留课程记录。
-排任意日期前用 get_timetable 查询目标日期，默认避开占用；每项安排尽量用 HH:mm–HH:mm 写明起止时间。
+排表前使用完整且覆盖目标日的 study_calendar，资料缺失、截断或范围不含目标日时先用 get_timetable 查询，默认避开占用；每项安排尽量用 HH:mm–HH:mm 写明起止时间。
 不要把课程重复列成要新做的任务。查不到课表时如实说明，不能声称已避开上课时间。
 propose_schedule 返回 retryable 的时间冲突时，依据 busy_times 重新排空闲时段，再次调用 propose_schedule。
 用户未要求时，不得为消除冲突而修改或删除课表，也不能把已有课程或值班时间重复列入安排条目。
@@ -218,7 +227,52 @@ def conversation(messages, *, now=None):
     return result
 
 
-def workspace(snapshot, *, now=None):
+READ_TOOLS = {'get_records', 'get_timetable', 'query_classrooms', 'get_schedules', 'propose_schedule'}
+DAY_PREFIX = re.compile(r'^(?:(?:每|本|这|下)?(?:周|星期|礼拜))([一二三四五六日天])(?![到至、和前后或一二三四五六日天])')
+
+
+def weekday_hint(title):
+    match = DAY_PREFIX.match(title.strip())
+    if match:
+        return '星期' + match[1].replace('天', '日')
+    return None
+
+
+def today_gaps(now, calendar, schedule):
+    """只计算课表和已保存安排都能确定的空档。"""
+    day = now.date().isoformat()
+    if not calendar or not calendar.get("connected") or not calendar.get('start', '') <= day <= calendar.get('end', ''):
+        return None
+    events = calendar.get('events', [])
+    if calendar.get('event_count', len(events)) > len(events):
+        return None
+    times = [(row.get('start_time', ''), row.get('end_time', '')) for row in events
+             if row.get('date') == day and not row.get('cancelled')]
+    for item in (schedule or {}).get('items', []):
+        parts = re.split(r'\s*[–—~～至到-]\s*', item['time'].strip())
+        if len(parts) != 2:
+            return None
+        times.append(parts)
+    spans = []
+    for pair in times:
+        if not all(isinstance(v, str) and re.fullmatch(r'(?:[01]?\d|2[0-3]):[0-5]\d|24:00', v) for v in pair):
+            return None
+        start, end = (int(v[:-3]) * 60 + int(v[-2:]) for v in pair)
+        if end <= start:
+            return None
+        spans.append((start, end))
+    cursor = now.hour * 60 + now.minute
+    gaps = []
+    for start, end in sorted(spans) + [(1440, 1440)]:
+        if start > cursor:
+            gaps.append({'time': f'{cursor // 60:02}:{cursor % 60:02}–{start // 60:02}:{start % 60:02}',
+                         'minutes': start - cursor})
+        cursor = max(cursor, end)
+    return gaps
+
+
+def workspace(snapshot, *, now=None, intent=None):
+    priorities = intent == 'priorities'
     now = (now or datetime.now(SHANGHAI)).astimezone(SHANGHAI)
     today = now.date().isoformat()
     threads = snapshot["threads"]
@@ -233,14 +287,68 @@ def workspace(snapshot, *, now=None):
             statuses = {child["status"] for child in kids}
             status = "active" if "active" in statuses else "waiting" if "waiting" in statuses else "done"
         return {**{key: row.get(key) for key in ("id", "title", "parent_id", "due_date", "counterpart")},
-                "status": status}
+                "status": status, "link": f"#/thread/{row['id']}",
+                "waiting_since": (row.get("waiting_since") or row.get("updated_at") or row.get("created_at"))
+                if status == "waiting" and not kids else None}
 
-    recent = sorted(snapshot["entries"], key=lambda row: (row["occurred_at"], row["id"]), reverse=True)[:20]
+    summaries = [brief_thread(row) for row in threads]
+    closed = {row['id'] for row in summaries if row['status'] == 'done'}
+    recent = sorted(snapshot["entries"], key=lambda row: (row["occurred_at"], row["id"]), reverse=True)
+    week_start = (now.date() - timedelta(days=6)).isoformat()
+
+    def recent_date(stamp):
+        try:
+            local = datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(SHANGHAI)
+            return week_start <= local.date().isoformat() <= today and local <= now
+        except (AttributeError, ValueError, TypeError):
+            return False
+
+    if priorities or intent == 'weekly':
+        recent = [row for row in recent if recent_date(row["occurred_at"])]
     links = {}
     for link in snapshot["links"]:
         links.setdefault(link["entry_id"], []).append(link["thread_id"])
-    todos = sorted((row for row in snapshot["todos"] if not row["done"]),
+
+    def brief_todo(row):
+        owner = row.get('thread_id')
+        path = f"/thread/{owner}/todos" if owner else "/"
+        return {**{key: row.get(key) for key in ("id", "title", "thread_id", "due_date", "done", "done_at")},
+                'link': f"#{path}?todo={row['id']}", 'weekday_hint': weekday_hint(row['title'])}
+
+    todos = sorted((brief_todo(row) for row in snapshot["todos"]
+                    if not row["done"] and row.get("thread_id") not in closed),
                    key=lambda row: (row.get("due_date") or "9999", row["id"]))
+    completed = sorted((row for row in snapshot["todos"] if row["done"] and recent_date(row.get("done_at"))),
+                       key=lambda row: row["done_at"], reverse=True)
+
+    def brief_entry(row):
+        owners = links.get(row["id"], [])
+        path = f"/thread/{owners[0]}/records" if owners else "/inbox"
+        return {"id": row["id"], "content": row["content"][:3000], "content_truncated": len(row["content"]) > 3000,
+                "occurred_at": row["occurred_at"], "thread_ids": owners, "link": f"#{path}?entry={row['id']}"}
+
+    if priorities:
+        summaries = [row for row in summaries if row['id'] not in closed]
+        recent = [row for row in recent if any(owner not in closed for owner in links.get(row['id'], []))]
+        todos = [row for row in todos if row['weekday_hint'] in (None, WEEKDAYS[now.weekday()])]
+    if intent == 'followups':
+        waiting = [row for row in summaries if row['status'] == 'waiting' and not children.get(row['id'])]
+        summaries = sorted(waiting, key=lambda row: row['waiting_since'] or '9999')
+        owners = {row['id'] for row in summaries}
+        todos = [row for row in todos if row['thread_id'] in owners]
+        # 先为每一条等待中的事线取最新进展，避免同一条事线挤掉其他人的回复。
+        latest = []
+        for row in recent:
+            matched = owners.intersection(links.get(row['id'], []))
+            if matched:
+                latest.append(row)
+                owners.difference_update(matched)
+            if not owners:
+                break
+        recent = latest
+    if priorities or intent == 'followups':
+        completed = []
+    candidates = [row['id'] for row in todos[:300] if row['weekday_hint'] in (None, WEEKDAYS[now.weekday()])]
     return {
         "now": now.isoformat(timespec="seconds"),
         "today": today,
@@ -249,30 +357,39 @@ def workspace(snapshot, *, now=None):
         "today_schedule": next(({key: row[key] for key in ("id", "date", "title", "items")}
                                 for row in snapshot.get("schedules", []) if row["date"] == today), None),
         "counts": {key: len(snapshot[key]) for key in ("threads", "todos", "entries", "attachments")},
-        "threads": [brief_thread(row) for row in threads[:300]],
-        "open_todos": [{key: row.get(key) for key in ("id", "title", "thread_id", "due_date", "done")}
-                       for row in todos[:300]],
+        "threads": summaries[:300],
+        "open_todos": todos[:300],
+        "today_todo_ids": candidates,
+        "week_start": week_start,
+        "completed_this_week": [brief_todo(row) for row in completed[:50]],
+        "completed_this_week_count": len(completed),
         "open_todo_count": len(todos),
         "schedules": [{"date": row["date"], "title": row["title"], "item_count": len(row["items"])}
-                      for row in snapshot.get("schedules", [])[:100]],
-        "recent_entries": [{"id": row["id"], "content": row["content"][:3000],
-                            "content_truncated": len(row["content"]) > 3000,
-                            "occurred_at": row["occurred_at"], "thread_ids": links.get(row["id"], [])}
-                           for row in recent],
+                      for row in snapshot.get("schedules", [])[:100]] if not intent else [],
+        "recent_entries": [brief_entry(row) for row in recent[:40 if intent == 'weekly' else 20]],
+        "entry_count_in_scope": len(recent),
     }
 
 
-def pending_schedule(messages):
+def pending_plans(messages):
+    seen, drafts = set(), []
     for message in reversed(messages):
         if not isinstance(message, dict) or message.get('role') != 'tool':
             continue
         try:
             result = json.loads(message.get('content', ''))
             if result.get('proposed') and isinstance(result.get('draft'), dict):
-                return result['draft']
+                day = result['draft'].get('date')
+                if not isinstance(day, str) or day in seen:
+                    continue
+                seen.add(day)
+                if not result.get('saved'):
+                    drafts.append(result['draft'])
+                if len(drafts) == 4:
+                    break
         except (ValueError, TypeError, AttributeError):
             continue
-    return None
+    return drafts
 
 
 class Assistant:
@@ -360,13 +477,54 @@ class Assistant:
     def stream(self, messages, snapshot, revision, final_only=False, study_calendar=None):
         config = self.settings()
         now = datetime.now(SHANGHAI)
+        turns = conversation(messages, now=now)
+        user = next(msg for msg in reversed(messages) if msg.get('role') == 'user')
+        intent = user.get('intent') if user.get('intent') in ('priorities', 'weekly', 'followups') else None
+        priorities = intent == 'priorities'
+        read_only = user.get('read_only') is True or bool(intent)
+        if intent:
+            # 快捷提问独立核对现在的候选，不把上一轮的建议当成已确认的任务。
+            turns = turns[max(i for i, msg in enumerate(turns) if msg['role'] == 'user'):]
+        context = workspace(snapshot, now=now, intent=intent)
+        drafts = [] if intent else pending_plans(messages)
+        if intent in ('weekly', 'followups'):
+            study_calendar = None
+            context['today_schedule'] = None
+        if priorities and study_calendar:
+            events = study_calendar.get('events', [])
+            if (study_calendar.get('event_count', len(events)) <= len(events) and
+                    study_calendar.get('start', '') <= context['today'] <= study_calendar.get('end', '')):
+                todays_events = [row for row in events if row.get('date') == context['today']]
+                study_calendar = {**study_calendar, 'courses': [], 'course_count': 0,
+                                  'events': todays_events, 'event_count': len(todays_events),
+                                  'start': context['today'], 'end': context['today']}
+        context.update(study_calendar=study_calendar,
+                       today_gaps=today_gaps(now, study_calendar, context['today_schedule']),
+                       pending_schedule=drafts[0] if drafts else None, other_pending_schedules=drafts[1:])
+        rules = INSTRUCTIONS + '\n\n' + PLANNING_SKILLS + "\n本轮时间基准：" + clock_label(now)
+        available = TOOLS
+        if read_only:
+            rules += '\n本轮只读。可以查阅和生成待确认的安排草案，不能改写任何记录或课表。用户明确要求执行操作时，提示切换输入框下方的「只读」为「允许操作」再发送。不要声称已经保存。'
+            available = [tool for tool in TOOLS if tool['function']['name'] in READ_TOOLS]
+        if intent in ('weekly', 'followups'):
+            available = [tool for tool in available if tool['function']['name'] == 'get_records']
+            rules += ('\n本轮只查记录。已提供的资料足够时直接答复。需要补查时用 get_records。'
+                      '如果 entry_count_in_scope 或 completed_this_week_count 超过所给数量，不可把部分结果说成全部。')
+        if intent == 'weekly':
+            rules += '\n只回顾 week_start 到 today（含）之间发生的进展和已勾选的待办。不要把未勾选的计划当成完成。'
+        if intent == 'followups':
+            rules += ('\nthreads 是所有在等回复的末级事项，已按等待起点排序，recent_entries 每项至多一条最新进展。'
+                      '没有明确联系人时不猜姓名，已有回复迹象时先提醒核对。每条可复制的草稿单独一行，以 > 和空格起头，不加引号。')
+        if priorities:
+            rules += ('\n本轮从 today_todo_ids 选最多三项。只使用当前资料。每项直接用待办的 link，给一个具体的下一步。'
+                      '有明确到期的在办事项也可列出。旧进展、已完成或指定其他星期几的任务不列入。不要生成表格。')
+            final_only = True
         payload = {
             "model": config["model"], "stream": True, "max_tokens": 4096,
-            "messages": [{"role": "system", "content": INSTRUCTIONS + '\n\n' + PLANNING_SKILLS + "\n本轮时间基准：" + clock_label(now)},
-                         {"role": "system", "content": "当前事线资料\n" + json.dumps({**workspace(snapshot, now=now), 'study_calendar': study_calendar,
-                                                                                 'pending_schedule': pending_schedule(messages) if isinstance(messages, list) else None}, ensure_ascii=False)}]
-                        + conversation(messages, now=now),
-            "tools": TOOLS, "tool_choice": "none" if final_only else "auto",
+            "messages": [{"role": "system", "content": rules},
+                         {"role": "system", "content": "当前事线资料\n" + json.dumps(context, ensure_ascii=False)}]
+                        + turns,
+            "tools": available, "tool_choice": "none" if final_only else "auto",
         }
         if config["model"].startswith("hy"):
             payload["thinking"] = {"type": "disabled"}
@@ -436,4 +594,7 @@ class Assistant:
             raise AssistantError(502, "model_response")
         if calls:
             message["tool_calls"] = tool_calls([calls[index] for index in sorted(calls)])
+            allowed = {tool['function']['name'] for tool in payload['tools']}
+            if any(call['function']['name'] not in allowed for call in message["tool_calls"]):
+                raise AssistantError(502, "model_protocol")
         yield {"message": message, "revision": revision}
