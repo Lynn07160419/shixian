@@ -1,11 +1,13 @@
 /** 通用 UI 部件：toast、抽屉、确认框。 */
 
 import { el, clear, icon, isComposing } from './dom.js';
+import { popCompanion } from './components/companion.js';
 
 const layer = () => document.getElementById('layer');
 
 let toastWrap = null;
 let dismissPageToast = null;
+let dismissReaction = null;
 
 /** 将用户带到指定记录或待办；完成组里的项目也可以被定位。 */
 export function focusItem(item, { control = null, scroll = true, mark = true, expand = true } = {}) {
@@ -21,15 +23,24 @@ export function focusItem(item, { control = null, scroll = true, mark = true, ex
   return true;
 }
 
-export function toast(message, { action, onAction, duration = 3200 } = {}) {
-  const feedback = sheets.at(-1)?.feedback;
-  if (!feedback && !toastWrap?.isConnected) {
+function pageFeedback() {
+  if (!toastWrap?.isConnected) {
     toastWrap = el('div', { class: 'toast-wrap', role: 'status', 'aria-live': 'polite' });
     layer().appendChild(toastWrap);
   }
   // 详情页底部有输入条，toast 要抬起来，别压在输入框上
-  if (!feedback) toastWrap.classList.toggle('toast-wrap--raised', !!document.querySelector('.dock'));
+  toastWrap.classList.toggle('toast-wrap--raised', !!document.querySelector('.dock'));
+  return toastWrap;
+}
 
+export function showReaction(face) {
+  dismissReaction?.();
+  dismissReaction = face && !sheets.length ? popCompanion(pageFeedback(), face) : null;
+  return dismissReaction;
+}
+
+export function toast(message, { action, onAction, duration = 3200, reaction } = {}) {
+  const feedback = sheets.at(-1)?.feedback;
   const node = el('div', { class: 'toast' }, [
     el('span', { text: message }),
     action ? el('button', { text: action, onClick: () => { onAction?.(); remove(); } }) : null,
@@ -37,12 +48,14 @@ export function toast(message, { action, onAction, duration = 3200 } = {}) {
   if (feedback) feedback.replaceChildren(node);
   else {
     dismissPageToast?.(true);
-    toastWrap.appendChild(node);
+    pageFeedback().appendChild(node);
     dismissPageToast = remove;
   }
 
+  const stopReaction = showReaction(reaction);
   const timer = setTimeout(remove, duration);
   function remove(immediate = false) {
+    stopReaction?.();
     clearTimeout(timer);
     if (immediate) { node.remove(); return; }
     node.classList.add('is-out');
@@ -65,6 +78,7 @@ let previousOverflow = '';
 export function closeSheets() { for (const item of [...sheets].reverse()) item.close(); }
 
 export function sheet({ title = '', description = '', footer = null, onClose = null, canDismiss = () => true }) {
+  dismissReaction?.();
   const trigger = document.activeElement;
   const titleId = `sheet-title-${++sheetNumber}`;
   const descriptionId = `${titleId}-description`;

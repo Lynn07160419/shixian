@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { idleScene, homeFace, assistantFace } from '../src/components/companion.js';
+import { idleScene, homeFace, assistantFace, assistantReaction } from '../src/components/companion.js';
+
+test('助手按成功的操作选表情，改名、重新打开、删除和拟草案不庆祝', () => {
+  assert.equal(assistantReaction('complete_thread'), 'cheer');
+  assert.equal(assistantReaction('update_thread', { status: 'done' }), 'cheer');
+  assert.equal(assistantReaction('update_todo', { done: true }), 'cheer');
+  assert.equal(assistantReaction('update_todo', { done: false }), null);
+  assert.equal(assistantReaction('update_thread', { title: '完成活动' }), null);
+  for (const [action, face] of Object.entries({ create_thread: 'wave', record_entry: 'wink', add_todo: 'ok', attach_entries: 'hit' })) {
+    assert.equal(assistantReaction(action), face);
+  }
+  for (const action of ['get_records', 'delete_threads', 'propose_schedule']) assert.equal(assistantReaction(action), null);
+});
 
 test('空闲时段随本地作息变化，每个边界都指向未来', () => {
   for (let hour = 0; hour < 24; hour++) {

@@ -88,7 +88,7 @@ export function bulkNewThreads({ onDone, initial = '' } = {}) {
         return;
       }
       closeSheet?.();
-      toast(`建好 ${created.length} 条${duplicates ? `，跳过 ${duplicates} 条重名的` : ''}`);
+      toast(`建好 ${created.length} 条${duplicates ? `，跳过 ${duplicates} 条重名的` : ''}`, { reaction: 'wow' });
       onDone?.(created.length);
     } catch (error) {
       err.textContent = error.message || '没建成，输入已保留，请重试';

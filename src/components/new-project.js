@@ -40,7 +40,7 @@ export function newProject(onCreate) {
     try {
       const thread = await createThread({ title: name.value, due_date: due.value, todos: parseTitles(tasks.value) });
       dialog.close(); onCreate(thread);
-      toast(`已建「${thread.title}」`);
+      toast(`已建「${thread.title}」`, { reaction: 'wave' });
     } catch (err) { error.textContent = err.message; }
     finally { saving = false; controls.forEach(node => { node.disabled = false; }); }
   }

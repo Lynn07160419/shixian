@@ -10,9 +10,9 @@ import * as repo from '../repo.js';
 
 const refresh = () => document.dispatchEvent(new Event('shixian:records-saved'));
 
-function saved(message, undo) {
+function saved(message, reaction, undo) {
   const expectedRevision = repo.revision();
-  toast(message, { action: '撤销', duration: 6500, onAction: async () => {
+  toast(message, { reaction, action: '撤销', duration: 6500, onAction: async () => {
     try {
       await undo(expectedRevision);
       refresh();
@@ -30,7 +30,7 @@ export async function rememberTodo(content) {
   writing.add(title);
   try {
     const todo = await repo.addTodo(null, title, null, { expectedRevision: repo.revision() });
-    saved('已记到随手待办', expectedRevision => repo.deleteTodo(todo.id, { expectedRevision }));
+    saved('已记到随手待办', 'ok', expectedRevision => repo.deleteTodo(todo.id, { expectedRevision }));
   } catch (error) { toast(error.message); }
   finally { writing.delete(title); }
 }
@@ -67,7 +67,7 @@ export function scheduleSlotAction({ date, start, end }, todo) {
       }
       if (!button.isConnected) return;
       const record = await repo.saveSchedule(draft, { expectedRevision, expectedScheduleVersion: previous?.updated_at || null, manual: true });
-      saved(`已排入 ${time}`, revision => previous
+      saved(`已排入 ${time}`, 'hit', revision => previous
         ? repo.saveSchedule(previous, { expectedRevision: revision, expectedScheduleVersion: record.updated_at, manual: true })
         : repo.deleteSchedule(record.id, { expectedRevision: revision }));
     } catch (error) { toast(error.message); }

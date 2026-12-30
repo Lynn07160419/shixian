@@ -1,5 +1,6 @@
 import * as repo from './repo.js';
-import { confirmDialog } from './ui.js';
+import { confirmDialog, showReaction } from './ui.js';
+import { assistantReaction } from './components/companion.js';
 import { confirmThreadsDeletion } from './components/thread-delete.js';
 import { entryPath, todoPath } from './router.js';
 import { rememberScheduleDraft } from './components/schedule.js';
@@ -189,7 +190,13 @@ export async function executeAssistantTool(call, tools, { expectedRevision, requ
     : repo.listSchedules().map(({ date, title, items }) => ({ date, title, count: items.length })) };
   if (expectedRevision !== repo.revision()) throw new Error('记录刚有更新，请重新读取后再操作。');
   const options = { expectedRevision };
-  const success = (summary, path = '/', result = null) => ({ ok: true, modified: true, summary, path, result });
+  const success = (summary, path = '/', result = null) => {
+    // 只在本次写入成功时反馈。恢复历史对话或重新渲染消息都不会重播。
+    if (!isCancelled?.() && globalThis.document?.querySelector('.assistant-page')) {
+      showReaction(assistantReaction(name, args.patch));
+    }
+    return { ok: true, modified: true, summary, path, result };
+  };
   const threadResult = (record, action) => success(`${action}「${record.title}」`, `/thread/${record.id}`,
     { id: record.id, title: record.title, status: record.status, parent_id: record.parent_id });
   const cancelled = { ok: false, cancelled: true, summary: '已取消，未执行这项操作。' };

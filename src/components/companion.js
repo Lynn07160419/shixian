@@ -44,19 +44,72 @@ export function assistantFace({ question, result, busy, saving, error, drafting,
   return question.source?.thread ? 'ready' : 'blush';
 }
 
-export function companion(signal) {
+export function assistantReaction(action, patch) {
+  switch (action) {
+    case 'complete_thread': return 'cheer';
+    case 'update_thread': return patch?.status === 'done' ? 'cheer' : null;
+    case 'update_todo': return patch?.done ? 'cheer' : null;
+    case 'create_thread': return 'wave';
+    case 'add_todo': return 'ok';
+    case 'record_entry': return 'wink';
+    case 'attach_entries': return 'hit';
+    default: return null;
+  }
+}
+
+const stickerPath = '/api/shixian/assistant/stickers/';
+
+function stickers() {
   const files = (document.querySelector('meta[name="shixian-stickers"]')?.content || '')
     .split(',').filter(name => /^[a-z][a-z0-9_-]{0,31}\.(png|jpg|webp)$/.test(name));
-  if (!files.length) return null;
+  return new Map(files.map(name => [name.split('.')[0], name]));
+}
+
+// 表情加载不阻塞保存和撤销。只显示这次操作对应的图，过期后不补播。
+export function popCompanion(host, face) {
+  const file = stickers().get(face);
+  if (!file) return;
+  const image = el('img', { alt: '' });
+  image.draggable = false;
+  const pop = el('span', {
+    class: 'companion-pop', dataset: { face }, 'aria-hidden': 'true', hidden: true,
+  }, [image]);
+  const duration = face === 'cheer' ? 2000 : 1550;
+  const controller = new AbortController();
+  let timer = setTimeout(remove, 2500);
+  function remove() {
+    controller.abort();
+    clearTimeout(timer);
+    pop.remove();
+  }
+  // 用户接着做事时立即让开，保留原来的文字提示和撤销按钮。
+  for (const event of ['pointerdown', 'keydown', 'wheel']) {
+    document.addEventListener(event, remove, { capture: true, passive: true, signal: controller.signal });
+  }
+  image.addEventListener('error', remove, { once: true });
+  image.addEventListener('load', () => {
+    if (!pop.isConnected) return;
+    clearTimeout(timer);
+    pop.style.setProperty('--pop-duration', duration + 'ms');
+    pop.hidden = false;
+    timer = setTimeout(remove, duration);
+  }, { once: true });
+  host.appendChild(pop);
+  image.src = stickerPath + file;
+  return remove;
+}
+
+export function companion(signal) {
+  const images = stickers();
+  if (!images.size) return null;
   const node = el('img', { class: 'companion', alt: '' });
   node.draggable = false;
-  const images = new Map(files.map(name => [name.split('.')[0], name]));
   let current, timer;
   function draw(name) {
-    const file = images.get(name) || images.get('hello') || files[0];
+    const file = images.get(name) || images.get('hello') || images.values().next().value;
     if (current === file) return;
     current = file;
-    node.src = '/api/shixian/assistant/stickers/' + file;
+    node.src = stickerPath + file;
   }
   node.addEventListener('load', () => {
     node.classList.toggle('companion--photo', current.endsWith('.jpg'));

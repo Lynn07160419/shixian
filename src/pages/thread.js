@@ -2,7 +2,7 @@
 
 import { el, glyph, isComposing } from '../dom.js';
 import { go, queryId, replaceRouteQuery, attentionPath } from '../router.js';
-import { toast, confirmDialog, sheet, nextGeneration, focusItem } from '../ui.js';
+import { toast, showReaction, confirmDialog, sheet, nextGeneration, focusItem } from '../ui.js';
 import { dueLabel, dueTone, relative, ymd, daysBetween } from '../format.js';
 import * as repo from '../repo.js';
 import { threadComposer } from '../components/composer.js';
@@ -158,7 +158,7 @@ export async function render({ params, query = new URLSearchParams() }) {
     } else window.scrollBy(0, kept.getBoundingClientRect().top - offset);
   }
 
-  function paint({ todoId: changedTodo, todoTitle, nextTodoId, operation, focusThreadId, focusStatusId, focusEditAction, removedBranchId } = {}) {
+  function paint({ todoId: changedTodo, todoTitle, nextTodoId, operation, reaction, focusThreadId, focusStatusId, focusEditAction, removedBranchId } = {}) {
     const t = repo.getThread(id);
     if (!t) { go('/', { replace: true }); return; }
 
@@ -226,9 +226,9 @@ export async function render({ params, query = new URLSearchParams() }) {
           .find((item) => item.thread && (repo.parentOf(item.thread.id)?.id || item.thread.id) === mainId);
         completionToast?.();
         completionToast = toast(`已完成「${todoTitle}」`, reminder ? {
-          action: '下一条提醒', onAction: () => go(attentionPath(reminder), { replace: true }), duration: 8500,
+          reaction, action: '下一条提醒', onAction: () => go(attentionPath(reminder), { replace: true }), duration: 8500,
         } : {
-          action: '撤销', duration: 6500, onAction: async () => {
+          reaction, action: '撤销', duration: 6500, onAction: async () => {
             try {
               await repo.updateTodo(changedTodo, { done: false });
               if (!page.isConnected) { document.dispatchEvent(new Event('shixian:records-saved')); return; }
@@ -240,7 +240,7 @@ export async function render({ params, query = new URLSearchParams() }) {
             } catch (error) { toast(error.message); }
           },
         });
-      }
+      } else if (completing || operation === 'reopen') showReaction(reaction);
     } else if (focusThreadId) {
       const list = body.querySelector(`[data-task-owner="${focusThreadId}"], .work-lane[data-thread-id="${focusThreadId}"]`);
       (list?.querySelector('[data-done="false"] button.todo__text, [data-done="false"] button.work-todo__text')
@@ -539,7 +539,7 @@ export async function render({ params, query = new URLSearchParams() }) {
     if (!ok) return;
     try {
       const changes = await repo.completeThread(id);
-      toast(`已完结「${t.title}」`, { action: '撤销', duration: 10000, onAction: async () => {
+      toast(`已完结「${t.title}」`, { reaction: 'cheer', action: '撤销', duration: 10000, onAction: async () => {
         try {
           await repo.undoCompleteThread(changes);
           go(`/thread/${id}`);

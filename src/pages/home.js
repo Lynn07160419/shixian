@@ -192,7 +192,7 @@ export function render({ query = new URLSearchParams() } = {}) {
     const label = targets.length === 1 ? `「${truncate(first.title, 16)}」` : ` ${targets.length} 件事项`;
     const branches = targets.reduce((n, t) => n + t.children.filter(kid => kid.status !== 'done').length, 0);
     toast(`已完结${label}${branches ? `及 ${branches} 条子事线` : ''}`, {
-      action: '撤销', duration: 10000, onAction: async () => {
+      reaction: 'cheer', action: '撤销', duration: 10000, onAction: async () => {
         try {
           await repo.undoCompleteThread(changes);
           refreshAfterCompletion(first.id, index, 'wink');
@@ -248,14 +248,14 @@ export function render({ query = new URLSearchParams() } = {}) {
     }
     return row;
   }
-  function afterTodoChange({ todoId, todoTitle, nextTodoId, operation }) {
+  function afterTodoChange({ todoId, todoTitle, nextTodoId, operation, reaction }) {
     if (!page.isConnected) { document.dispatchEvent(new Event('shixian:records-saved')); return; }
-    paint(operation === 'complete' ? (nextTodoId ? 'cheer' : 'sing') : null);
+    paint(reaction);
     // 和详情页一样：勾掉之后给一次反悔的机会。
     if (operation === 'complete') {
       undoToast?.();
       undoToast = toast(`已完成「${todoTitle}」`, {
-        action: '撤销', duration: 6500, onAction: async () => {
+        reaction, action: '撤销', duration: 6500, onAction: async () => {
           try {
             await repo.updateTodo(todoId, { done: false });
             if (page.isConnected) afterTodoChange({ todoId, operation: 'reopen' });

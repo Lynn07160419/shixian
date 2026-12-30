@@ -5,7 +5,7 @@ import { choiceMenu } from '../components/choice-menu.js';
 import { weekdays } from '../components/date-tools.js';
 import { editSlot } from '../components/slot-editor.js';
 import { scheduleTable, markScheduleNow } from '../components/schedule.js';
-import { confirmDialog, toast } from '../ui.js';
+import { confirmDialog, toast, showReaction } from '../ui.js';
 import { askAssistant } from '../components/ask.js';
 import { addDays, ymd } from '../format.js';
 import { dayName, validDay } from '../planning.js';
@@ -152,7 +152,7 @@ export function render({ query = new URLSearchParams() } = {}) {
         row.scrollIntoView({ block: 'nearest' });
       }
       (row ? row.querySelector('.slot-edit') : add).focus({ preventScroll: true });
-      toast(removed ? '已移除安排' : '已保存安排');
+      toast(removed ? '已移除安排' : '已保存安排', { reaction: removed ? null : 'hit' });
     } });
   }
   async function toggle(schedule, index, done) {
@@ -166,6 +166,7 @@ export function render({ query = new URLSearchParams() } = {}) {
       if (!signal.aborted && date === schedule.date) {
         const keep = document.activeElement === document.body || document.activeElement === checkbox;
         paint();
+        showReaction(done ? 'cheer' : null);
         if (keep) body.querySelector(`[data-schedule-item="${index}"]`)?.focus({ preventScroll: true });
       }
     } catch (error) {

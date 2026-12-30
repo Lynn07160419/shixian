@@ -122,7 +122,7 @@ export function render({ query = new URLSearchParams() } = {}) {
       onClick: () => editSlot({ date: ymd(), todo, onSaved: (day, removed, index) => {
         if (page.isConnected) changed({ todoId: todo.id });
         else document.dispatchEvent(new Event('shixian:records-saved'));
-        toast(`已排到 ${shortDate(day)}`, { action: '查看安排', onAction: () => go(schedulePath({ date: day, index })) });
+        toast(`已排到 ${shortDate(day)}`, { reaction: 'hit', action: '查看安排', onAction: () => go(schedulePath({ date: day, index })) });
       } }),
     }, ['排时间']);
     return el('article', { class: 'task-row todo', dataset: { todoId: todo.id, done: String(todo.done) } }, [
@@ -138,7 +138,7 @@ export function render({ query = new URLSearchParams() } = {}) {
     ]);
   }
 
-  function changed({ todoId, operation, todoTitle }) {
+  function changed({ todoId, operation, todoTitle, reaction }) {
     if (!page.isConnected) {
       document.dispatchEvent(new Event('shixian:records-saved'));
       return;
@@ -154,7 +154,7 @@ export function render({ query = new URLSearchParams() } = {}) {
     if (!focusItem(row, { control: created || operation === 'edit' ? 'button.todo__text' : '[role="checkbox"]',
       scroll: 'nearest', mark: created || operation === 'edit' })) tabs.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
     if (operation === 'complete') toast(`已完成「${todoTitle}」`, {
-      action: '撤销', duration: 6500, onAction: async () => {
+      reaction, action: '撤销', duration: 6500, onAction: async () => {
         try { await repo.updateTodo(todoId, { done: false }); changed({ todoId }); }
         catch (err) { toast(err.message); }
       },

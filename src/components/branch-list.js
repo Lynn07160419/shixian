@@ -74,7 +74,7 @@ export async function createBranch(parentId, onChange) {
 
   try {
     const t = await repo.createThread({ title, parent_id: parentId });
-    toast(`已新建子事线「${t.title}」`);
+    toast(`已新建子事线「${t.title}」`, { reaction: 'wave' });
     onChange?.();
     return t;
   } catch (err) {

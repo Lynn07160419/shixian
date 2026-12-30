@@ -18,7 +18,7 @@ export function pickWorkStatus(thread, onChange, onComplete) {
         menu.setValue(status);
         button.dataset.status = status;
         onChange();
-        toast(`已将「${thread.title}」改为${STATUS_LABEL[status]}`);
+        toast(`已将「${thread.title}」改为${STATUS_LABEL[status]}`, { reaction: status === 'done' ? 'cheer' : null });
       } catch (error) {
         toast(error.message || '保存失败，请重试。');
       } finally {
@@ -61,7 +61,7 @@ export function editWorkStatus(thread, onChange) {
         current = value;
         for (const button of options) button.setAttribute('aria-pressed', String(button === pressed));
         if (group.isConnected) onChange?.({ focusStatusId: thread.id });
-        toast(`已将「${thread.title}」改为${label}`);
+        toast(`已将「${thread.title}」改为${label}`, { reaction: value === 'done' ? 'cheer' : null });
       },
     }));
   }

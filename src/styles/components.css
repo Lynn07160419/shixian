@@ -610,6 +610,46 @@ button.todo__text:focus-visible {
   transition: bottom .18s ease;
 }
 .toast-wrap--raised { bottom: calc(96px + env(safe-area-inset-bottom)); }
+/* 从提示上方探出来，不挤动文案、遮挡撤销或占用点击区域。 */
+.companion-pop {
+  position: absolute;
+  bottom: calc(100% - 2px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: clamp(76px, 13dvh, 96px);
+  padding-top: 12px;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+.companion-pop[data-face="cheer"] { width: clamp(98px, 16dvh, 132px); }
+.companion-pop:only-child { bottom: 12px; }
+body:has(.companion-pop:not([hidden])) .topbar .companion { visibility: hidden; }
+body:has(.assistant-page) .companion-pop:only-child {
+  left: calc(50% + min(50vw, var(--content-width) / 2) - 80px);
+}
+@media (max-width: 640px) {
+  body:has(.home-page) .companion-pop:not(:only-child) {
+    left: min(100% - 18px, 50% + 22vw);
+  }
+}
+.companion-pop img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  transform-origin: 50% 95%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .companion-pop img { animation: companion-pop var(--pop-duration) ease-in-out both; }
+  @keyframes companion-pop {
+    0% { opacity: 0; transform: translateY(78%) scale(.7) rotate(-9deg); }
+    14% { opacity: 1; transform: translateY(-3%) scale(1.03) rotate(4deg); }
+    23% { transform: rotate(-2deg); }
+    32%, 82% { opacity: 1; transform: none; }
+    100% { opacity: 0; transform: translateY(54%) scale(.86); }
+  }
+}
 .toast {
   display: flex;
   align-items: center;

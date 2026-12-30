@@ -151,13 +151,13 @@ export async function render() {
     (row?.querySelector('.record-edit') || next?.querySelector('.inbox-classify') || page.querySelector('.topbar__back')).focus({ preventScroll: true });
   }
 
-  function finishBatch(message) {
+  function finishBatch(message, reaction) {
     if (!page.isConnected) return;
     selecting.clear();
     selectMode = false;
     paint();
     (selectBtn.hidden ? page.querySelector('.topbar__back') : selectBtn).focus({ preventScroll: true });
-    toast(message);
+    toast(message, { reaction });
   }
 
   async function classifySelected() {
@@ -166,7 +166,7 @@ export async function render() {
     if (!ids?.length) return;
     await repo.attachEntries(entryIds, ids);
     const names = ids.map((id) => repo.getThread(id)?.title).filter(Boolean);
-    finishBatch(`已把 ${entryIds.length} 条记录归到${formatTargets(names)}`);
+    finishBatch(`已把 ${entryIds.length} 条记录归到${formatTargets(names)}`, 'hit');
   }
 
   async function deleteSelected() {
@@ -188,7 +188,7 @@ export async function render() {
     if (!ids || !ids.length) return;
     await repo.attachEntry(entry.id, ids);
     const names = ids.map((i) => repo.getThread(i)?.title).filter(Boolean);
-    toast(`已归到${formatTargets(names)}`);
+    toast(`已归到${formatTargets(names)}`, { reaction: 'hit' });
     paint();
   }
 

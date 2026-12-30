@@ -340,11 +340,10 @@ function createComposer({ threadId = null, kind = 'progress', scope = null, onSa
         const owner = repo.getThread(todo.thread_id);
         clearDraft();
         onSaved?.({ todo });
-        if (owner) {
-          toast(`待办已加到「${owner.title}」`, home ? {
-            action: '查看待办', onAction: () => go(`/thread/${owner.id}/todos?todo=${todo.id}`), duration: 5500,
-          } : undefined);
-        } else toast('已添加到首页待办');
+        const link = home && owner ? {
+          action: '查看待办', onAction: () => go(`/thread/${owner.id}/todos?todo=${todo.id}`), duration: 5500,
+        } : null;
+        toast(owner ? `待办已加到「${owner.title}」` : '已添加到首页待办', { ...link, reaction: 'ok' });
         return;
       }
       const ids = home ? chosen.map((t) => t.id) : [threadId];
@@ -360,7 +359,7 @@ function createComposer({ threadId = null, kind = 'progress', scope = null, onSa
       const link = home && ids.length ? {
         action: '查看记录', onAction: () => go(entryPath(entry.id, ids[0])), duration: 5500,
       } : undefined;
-      toast(message, link);
+      toast(message, { ...link, reaction: 'wink' });
     } catch (error) { toast(error.message || '没存上，内容已保留，请重试'); }
     finally {
       saving = false; lock(false); sync();

@@ -1,5 +1,5 @@
 import { el, isComposing } from '../dom.js';
-import { toast } from '../ui.js';
+import { toast, showReaction } from '../ui.js';
 import { topbar, bindStickyTopbar } from '../components/topbar.js';
 import { assistantFace, companion } from '../components/companion.js';
 import { choiceMenu } from '../components/choice-menu.js';
@@ -201,6 +201,7 @@ export async function render({ locating = true } = {}) {
             onSaved: schedule => {
               markScheduleSaved(message, schedule);
               if (turn.tool === message) turn.result.saved = true;
+              if (page.isConnected) showReaction('wow');
             },
             onEdit: draft => reviseScheduleDraft(message, draft),
             onBusy: busy => { draftBusy = busy; sync(); },

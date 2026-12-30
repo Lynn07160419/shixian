@@ -1557,6 +1557,53 @@ async function run() {
     type(sheet.querySelector('input'), '清空'); assert(!confirm.disabled);
     button(sheet, '取消').click(); equal(repo.listThreads().length, 1);
   });
+  await test('完结点赞只出现一次，撤销、下次操作、图片失败和弹窗都能收起它', async () => {
+    const item = await thread();
+    mount(home());
+    const pop = () => document.querySelector('.companion-pop');
+    const meta = document.createElement('meta');
+    meta.name = 'shixian-stickers';
+    meta.content = 'cheer.png,wave.png,../ignore.png';
+    document.head.append(meta);
+    // 控制图片返回顺序，测试时不需要个人表情或登录接口。
+    const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+    Object.defineProperty(HTMLImageElement.prototype, 'src', { ...src, set(value) {
+      if (value.startsWith('/api/shixian/assistant/stickers/')) this.dataset.file = value.split('/').pop();
+      else src.set.call(this, value);
+    } });
+    try {
+      document.querySelector('.project__finish').click();
+      assert(!pop());
+      await waitFor(pop);
+      const image = pop().querySelector('img');
+      equal(image.dataset.file, 'cheer.png');
+      assert(pop().hidden && repo.getThread(item.id).status === 'done');
+      image.dispatchEvent(new Event('load'));
+      assert(!pop().hidden && pop().getAttribute('aria-hidden') === 'true' && getComputedStyle(pop()).pointerEvents === 'none');
+      button(document.querySelector('.toast:not(.is-out)'), '撤销').click();
+      assert(!pop());
+      await waitFor(() => repo.getThread(item.id).status === 'active');
+      toast('保存成功', { reaction: 'wave' });
+      const late = pop().querySelector('img');
+      toast('已完结', { reaction: 'cheer' });
+      late.dispatchEvent(new Event('load'));
+      equal(document.querySelectorAll('.companion-pop').length, 1);
+      assert(pop().hidden && pop().dataset.face === 'cheer');
+      pop().querySelector('img').dispatchEvent(new Event('error'));
+      assert(!pop() && document.querySelector('.toast').textContent === '已完结');
+      toast('保存成功', { reaction: 'missing' });
+      assert(!pop());
+      toast('继续输入', { reaction: 'wave' });
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+      assert(!pop() && document.querySelector('.toast').textContent === '继续输入');
+      toast('保存成功', { reaction: 'wave' });
+      sheet({ title: '修改' }).close();
+      assert(!pop());
+    } finally {
+      meta.remove();
+      Object.defineProperty(HTMLImageElement.prototype, 'src', src);
+    }
+  });
   await test('连续操作时旧成功提示不遮挡弹窗，当前反馈留在弹窗内', async () => {
     toast('较早的操作');
     const dismiss = toast('刚刚保存成功');

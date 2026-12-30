@@ -23,7 +23,10 @@ export function todoCheckbox(todo, onChange) {
         control.removeAttribute('aria-busy');
         // 保存成功才显示完成：先让人看清勾掉的是哪一条，再收进「已完成」。
         if (!todo.done) await playCompletion(control);
-        onChange?.({ todoId: todo.id, todoTitle: todo.title, nextTodoId: next?.id, operation: todo.done ? 'reopen' : 'complete' });
+        onChange?.({
+          todoId: todo.id, todoTitle: todo.title, nextTodoId: next?.id, operation: todo.done ? 'reopen' : 'complete',
+          reaction: todo.done ? null : next ? 'cheer' : 'sing',
+        });
       } catch (error) { control.removeAttribute('aria-busy'); toast(error.message); control.disabled = false; }
     },
   });
@@ -96,7 +99,7 @@ export function addTodoDialog(thread, onChange) {
     title: `给「${thread.title}」加待办`, content: '', dueDate: null, savedText: '已加上待办',
     onSave: async (content, date) => {
       const todo = await repo.addTodo(thread.id, content.trim(), date);
-      return { todoId: todo.id, operation: 'edit' };
+      return { todoId: todo.id, operation: 'edit', reaction: 'ok' };
     },
     onChange,
   });
@@ -107,7 +110,7 @@ export function newTodoDialog(onChange, dueDate = null, { content = '', ownerId 
     title: '添加待办', content, ownerId, dueDate, savedText: '已添加待办',
     onSave: async (content, date, owner) => {
       const todo = await repo.addTodo(owner, content.trim(), date);
-      return { todoId: todo.id, operation: 'create' };
+      return { todoId: todo.id, operation: 'create', reaction: 'ok' };
     },
     onChange,
   });
@@ -161,7 +164,7 @@ function todoForm({ title, content, dueDate, ownerId, onSave, onRemove, onChange
         toast(`已移到「${ownerLabel(todo.thread_id)}」`, {
           action: '查看待办', onAction: () => go(todoPath(todo)), duration: 5500,
         });
-      } else toast(message);
+      } else toast(message, { reaction: result.reaction });
     } catch (err) { error.textContent = err.message; }
     finally { saving = false; controls.forEach(node => { node.disabled = false; }); sync(); }
   }
