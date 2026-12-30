@@ -30,8 +30,8 @@ export function todoCheckbox(todo, onChange) {
 }
 
 const reduceMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-function playCompletion(control) {
-  const row = control.closest('.todo, .work-todo');
+export function playCompletion(control) {
+  const row = control.closest('.todo, .work-todo, .project');
   control.setAttribute('aria-checked', 'true');
   row?.classList.add('is-completing');
   // 减少动态效果时不播动画，但仍停留片刻，让完成状态被看见。

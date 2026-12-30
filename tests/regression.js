@@ -433,8 +433,16 @@ async function run() {
     const draft = document.querySelector('.compose__input');
     type(draft, '还没记下的事');
     const action = document.querySelector('.project__finish');
+    const title = document.querySelector('.project__title');
+    equal(action.getAttribute('role'), 'checkbox');
+    equal(action.getAttribute('aria-checked'), 'false');
+    assert(action.getAttribute('aria-label').includes('及其子事线'));
+    assert(action.getBoundingClientRect().right <= title.getBoundingClientRect().left);
+    assert(action.offsetWidth >= 44 && action.offsetHeight >= 44);
+    equal(getComputedStyle(action.querySelector('.project__ring')).borderRadius, '50%');
     action.click();
     await waitFor(() => document.querySelector('.overview-empty'));
+    equal(action.getAttribute('aria-checked'), 'true');
     assert(!document.querySelector('.sheet'));
     equal(repo.getThread(a.id).status, 'done');
     assert(!repo.getTodo(todo.id).done && !repo.listTodos().length);
@@ -444,6 +452,7 @@ async function run() {
     shortcut.click();
     equal(document.querySelector('.home-filter').textContent, '已完结');
     assert(!document.querySelector('.project__finish'));
+    assert(document.querySelector('.project__circle .project__ring'));
     shortcut.click();
     button(document.querySelector('.toast:not(.is-out)'), '撤销').click();
     await waitFor(() => document.querySelector('.project__finish'));
@@ -1032,7 +1041,8 @@ async function run() {
     const summary = () => document.querySelector('.overview-hero__sub').textContent;
     const route = location.hash;
     assert(!row(parent.id).querySelector('button.work-status--picker'));
-    equal(picker().textContent, '推进中');
+    equal(picker().dataset.status, 'active');
+    assert(!row(standalone.id).innerText.includes('推进中') && !row(standalone.id).innerText.includes('完结'));
     equal(summary(), '2 件在办 · 1 项待办');
 
     chooseMenuOption(picker(), 'waiting');
@@ -1049,10 +1059,13 @@ async function run() {
     equal(location.hash, route);
 
     chooseHomeFilter('done');
-    equal(picker().textContent, '已完结');
+    assert(picker().closest('.project__circle'));
+    assert(!row(standalone.id).innerText.includes('已完结'));
     button(document, '多选').click();
     assert(!picker());
-    equal(row(standalone.id).querySelector('.work-status').textContent, '已完结');
+    assert(!row(standalone.id).querySelector('.project__circle'));
+    assert(row(standalone.id).querySelector('.project__choice'));
+    assert(button(document, '完结所选').disabled);
   });
   await test('在进展记录页切换子事线状态，保存失败保留状态和草稿', async () => {
     const parent = await thread('主事项');
@@ -1411,7 +1424,7 @@ async function run() {
     const done = await repo.addTodo(b.id, '内部物料待办'); await repo.updateTodo(done.id, { done: true });
     await repo.recordEntry({ content: '尚未归类' }); mount(await home());
     equal([...document.querySelectorAll('.project .project__title')].map((b) => b.textContent), ['项目']);
-    equal([...document.querySelectorAll('.project button')].map((b) => b.textContent), ['项目', '完结']);
+    equal([...document.querySelectorAll('.project button')].map((b) => b.textContent), ['', '项目']);
     assert(!document.getElementById('app').textContent.includes('内部'));
     equal(document.querySelectorAll('.work-map').length, 0);
     equal(document.querySelector('.project .task-meter').dataset.total, '2');

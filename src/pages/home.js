@@ -11,9 +11,9 @@ import { homeFace } from '../components/companion.js';
 import { todayOverview } from '../components/today.js';
 import { mergeThreadsDialog } from '../components/merge-threads.js';
 import { confirmThreadsDeletion } from '../components/thread-delete.js';
-import { taskMeter, statusMark } from '../components/work-map.js';
+import { taskMeter } from '../components/work-map.js';
 import { pickWorkStatus } from '../components/work-status.js';
-import { renderTodos } from '../components/todo-list.js';
+import { playCompletion, renderTodos } from '../components/todo-list.js';
 import { topbar, homeNav, bindStickyTopbar } from '../components/topbar.js';
 
 const hasStatus = (thread, status) => thread.status === status || thread.children.some((kid) => kid.status === status);
@@ -172,6 +172,8 @@ export function render({ query = new URLSearchParams() } = {}) {
     let changes;
     try {
       changes = await repo.completeThreads(targets.map(t => t.id), { expectedRevision });
+      const circle = !selecting && rows.get(first.id)?.querySelector('.project__finish');
+      if (circle?.isConnected) await playCompletion(circle);
     } catch (error) {
       toast(error.message);
       // 另一台设备可能刚改过记录。多选时自动刷新暂停，主动取回最新列表再让用户重试。
@@ -405,39 +407,67 @@ export function render({ query = new URLSearchParams() } = {}) {
 
 function project(thread, { filter, showRecent, fresh, reminder, onPick, onStatusChange, onComplete }) {
   const path = reminder ? attentionPath(reminder) : `/thread/${thread.id}`;
-  const label = thread.status === 'done' ? '' : reminder?.reason || dueLabel(thread.due_date);
+  const done = thread.status === 'done';
+  const label = done ? '' : reminder?.reason || dueLabel(thread.due_date);
   const tone = reminder?.tone || dueTone(thread.due_date);
   const root = el('article', {
     class: `project${fresh ? ' is-fresh' : ''}`, dataset: { threadId: String(thread.id), status: thread.status },
     'aria-label': thread.title,
   });
+  const picker = onStatusChange ? pickWorkStatus(thread, onStatusChange, onComplete) : null;
+  const title = onPick ? el('button', {
+    class: 'project__choice', role: 'checkbox', 'aria-checked': 'false', onClick: onPick,
+  }, [
+    el('span', { class: 'project__mark', html: icon.check, 'aria-hidden': 'true' }),
+    el('span', { class: 'project__title', text: thread.title }),
+  ]) : el('button', {
+    class: 'project__title', text: thread.title, dataset: { navKey: `project:${thread.id}` },
+    'aria-describedby': label ? `project-due-${thread.id}` : null,
+    onClick: (event) => go(path, { from: event.currentTarget }),
+  });
+  if (picker) {
+    const trigger = picker.querySelector('button');
+    trigger.title = trigger.getAttribute('aria-label');
+    title.addEventListener('contextmenu', event => {
+      event.preventDefault();
+      trigger.click();
+    });
+  }
   root.appendChild(el('div', { class: 'project__head' }, [
+    onPick ? null : projectCircle(thread, picker, onComplete),
     el('div', { class: 'project__main' }, [
-      el('h2', {}, [onPick ? el('button', {
-        class: 'project__choice', role: 'checkbox', 'aria-checked': 'false', onClick: onPick,
-      }, [
-        el('span', { class: 'project__mark', html: icon.check, 'aria-hidden': 'true' }),
-        el('span', { class: 'project__title', text: thread.title }),
-      ]) : el('button', {
-        class: 'project__title', text: thread.title, dataset: { navKey: `project:${thread.id}` },
-        'aria-describedby': label ? `project-due-${thread.id}` : null,
-        onClick: (event) => go(path, { from: event.currentTarget }),
-      })]),
+      el('div', { class: 'project__name' }, [el('h2', {}, [title]), done ? null : picker]),
       el('div', { class: 'project__meta' }, [
+        thread.status === 'waiting' && !reminder && filter !== 'waiting'
+          ? el('span', { class: 'project__waiting', text: '等回复' }) : null,
+        done && onPick && filter === 'all' ? el('span', { text: '已完结' }) : null,
         label ? el('span', { class: 'work-due', id: `project-due-${thread.id}`, dataset: { tone }, text: label }) : null,
         showRecent && thread.last_entry ? el('span', { text: relative(thread.last_activity_at) }) : null,
         filter === 'waiting' && thread.status !== 'waiting' ? el('span', { text: '有工作在等回复' }) : null,
       ]),
     ]),
     taskMeter(thread),
-    onStatusChange ? pickWorkStatus(thread, onStatusChange, onComplete) : statusMark(thread),
-    onComplete ? el('button', {
-      class: 'project__finish', type: 'button', text: '完结', onClick: onComplete,
-      'aria-label': `完结「${thread.title}」${thread.children.length ? '及其子事线' : ''}`,
-      title: thread.children.length ? '同时完结子事线，保留待办和进展' : '完结事项，保留待办和进展',
-    }) : null,
   ]));
   return root;
+}
+
+function projectCircle(thread, picker, onComplete) {
+  const ring = el('span', { class: 'project__ring', html: icon.check, 'aria-hidden': 'true' });
+  if (onComplete) {
+    return el('button', {
+      class: 'project__circle project__finish', type: 'button', role: 'checkbox', 'aria-checked': 'false',
+      'aria-label': `完结「${thread.title}」${thread.children.length ? '及其子事线' : ''}`,
+      title: thread.children.length ? '同时完结子事线，保留待办和进展' : '完结事项，保留待办和进展',
+      onClick: onComplete,
+    }, [ring]);
+  }
+  // 独立事项的勾号仍能打开状态菜单。主事项的状态由分支汇总。
+  if (picker) {
+    picker.classList.add('project__circle');
+    picker.querySelector('button').append(ring);
+    return picker;
+  }
+  return el('span', { class: 'project__circle', role: 'img', 'aria-label': '已完结' }, [ring]);
 }
 
 function projectReminders() {

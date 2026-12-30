@@ -1,4 +1,4 @@
-/* 首页只用一套字号和行高。状态、计数和操作各占固定一列。 */
+/* 首页只用一套字号和行高，事项和待办的勾选位置对齐。 */
 body:has(.app[data-page="home"]) { --paper: #f8fcf8; }
 .home-page {
   --mint: #e7f5ea;
@@ -76,7 +76,7 @@ body:has(.app[data-page="home"]) { --paper: #f8fcf8; }
 .home-batch-tools .home-multi { min-width: 44px; justify-content: flex-end; }
 .home-sort .choice-menu__button, .home-switch { color: var(--ink-3); font-weight: 400; }
 .home-switch--open { order: -1; }
-.home-sort .choice-menu__popup, .project .choice-menu__popup { inset-inline: auto 0; }
+.home-sort .choice-menu__popup, .project__name .choice-menu__popup { inset-inline: auto 0; }
 .home-switch:hover, .home-sort .choice-menu__button:hover { color: var(--accent); }
 .home-page .home-batch-actions {
   gap: 0 var(--row-gap);
@@ -87,33 +87,65 @@ body:has(.app[data-page="home"]) { --paper: #f8fcf8; }
 .home-batch-actions [role="status"] { display: flex; flex-wrap: wrap; column-gap: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
 .home-batch-actions .btn { padding: 0; gap: 0; min-width: 44px; }
 .home-batch-actions .btn--danger:hover { color: var(--danger); }
-.home-projects[aria-busy=true] { cursor: wait; opacity: .7; }
+.home-projects[aria-busy=true] { cursor: wait; }
 
 /* 点标题进详情。多选时整行都能点。 */
 .project { position: relative; margin-inline: -10px; padding: 4px 10px; border-radius: var(--r); }
 .project.is-fresh { animation: fresh-row 2.2s ease-out; }
-.project__head { display: flex; align-items: center; gap: var(--row-gap); }
+.project__head { display: flex; align-items: flex-start; }
 .project__main { flex: 1; display: flex; align-items: center; flex-wrap: wrap; gap: 0 12px; min-width: 0; }
-.project__main h2 { flex: 1 1 10em; min-width: 0; }
+.project__name { flex: 1 1 max-content; display: flex; align-items: flex-start; min-width: 0; max-width: 100%; }
+.project__name h2 { flex: 1; min-width: 0; }
 .project__title { text-align: left; font-weight: 500; overflow-wrap: anywhere; text-wrap: pretty; min-width: 0; }
-button.project__title, .project__choice { width: 100%; min-height: 44px; display: block; }
+button.project__title, .project__choice { width: 100%; min-height: 44px; display: block; padding-block: 10px; }
 .project__meta { display: flex; flex-wrap: wrap; gap: 0 12px; min-width: 0; color: var(--ink-3); }
 .project__meta:empty { display: none; }
-.project .task-meter { flex: none; min-width: 3em; color: var(--ink-3); }
-.project__head > :is(.work-status, .work-status-menu) { flex: none; width: 3.125em; }
-.project__head .work-status--picker { min-height: 44px; font-weight: 400; }
-.project .work-status--picker .choice-menu__label { overflow: visible; }
-.project .work-status[data-status="active"] { color: var(--ink-3); }
-.project .work-status--picker:hover { color: var(--accent); }
-.project__finish { flex: none; min-width: 44px; min-height: 44px; text-align: right; color: var(--accent); }
-.project__finish:hover { color: var(--accent-ink); }
+.project__waiting { color: var(--wait); }
+.project .task-meter { flex: none; margin: 10px 0 0 var(--row-gap); color: var(--ink-3); }
+
+/* 小圆圈占 20px，点按区为 44px，右边缘止于标题起点。 */
+.project__circle, .project .work-status--picker {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+.project__circle { flex: none; margin-left: -12px; }
+.project__ring {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid #679779;
+  border-radius: 50%;
+  color: transparent;
+}
+.project__ring svg { width: 13px; height: 13px; }
+.project[data-status="done"] .project__ring, .project__finish[aria-checked="true"] .project__ring {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+.project.is-completing .project__ring { animation: todo-pop .3s ease-out; }
+.project .work-status--picker .choice-menu__label { display: none; }
+.project__name .work-status--picker::before { content: '•••'; color: var(--ink-3); }
+.project__name .work-status-menu { flex: none; opacity: 0; pointer-events: none; }
+.project__name .work-status-menu:is(:focus-within, :has([aria-expanded=true])) { opacity: 1; pointer-events: auto; }
 @media (hover: hover) {
   .project:hover { background: var(--mint); }
+  .project:hover .project__name .work-status-menu { opacity: 1; pointer-events: auto; }
+  .project__finish:hover .project__ring { border-color: var(--accent); color: var(--accent); }
+}
+@media (hover: none) {
+  .project__name .work-status-menu { position: absolute; right: 0; }
+  .project__name .work-status--picker { background: var(--paper); }
 }
 .project[data-picked="true"] { background: var(--accent-soft); }
 .project[data-picked="true"]:has(+ [data-picked="true"]) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .project[data-picked="true"] + [data-picked="true"] { border-top-left-radius: 0; border-top-right-radius: 0; }
-.project__choice { display: flex; align-items: center; gap: 10px; }
+.project-list--selecting .project__main { padding-inline-start: 32px; }
+.project__choice { display: flex; align-items: flex-start; gap: 12px; }
 .project__choice::after { content: ""; position: absolute; inset: 0; }
 .project__mark {
   display: grid;
@@ -121,6 +153,8 @@ button.project__title, .project__choice { width: 100%; min-height: 44px; display
   flex: none;
   width: 20px;
   height: 20px;
+  margin-top: 2px;
+  margin-inline-start: -32px;
   border: 1px solid #79a780;
   border-radius: 6px;
   color: transparent;
@@ -198,15 +232,9 @@ button.project__title, .project__choice { width: 100%; min-height: 44px; display
   .home-page .home-batch-actions { gap: 0 12px; }
   .home-batch-actions .btn > span { display: none; }
   .home-batch-actions .btn.home-primary { padding-inline: 12px; }
-  .project__main { position: relative; gap: 0; }
+  .project__main { position: relative; column-gap: 8px; }
   .project-list--selecting .project__main { position: static; }
-  .project__main h2 { flex-basis: 100%; }
-  .project__main:has(.project__meta:not(:empty)) { padding-block: 4px; }
-  .project__main:has(.project__meta:not(:empty)) :is(.project__title, .project__choice) { min-height: 0; }
   button.project__title::after { content: ""; position: absolute; inset: 0; }
-  .project-list--selecting .project__meta { padding-left: 30px; }
-  .project__head { gap: 10px; }
-  .project .task-meter { min-width: 2em; }
 }
 @media (max-width: 374px) {
   .home-nav { gap: 8px; }
@@ -215,5 +243,4 @@ button.project__title, .project__choice { width: 100%; min-height: 44px; display
   .home-page .home-batch-actions { gap: 0 8px; }
   .home-batch-actions .btn.home-primary { padding-inline: 8px; }
   .home-batch-tools, .home-filter-label { gap: 10px; }
-  .project__head { gap: 6px; }
 }
