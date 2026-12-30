@@ -29,9 +29,9 @@ export function parseTitles(raw) {
   return out;
 }
 
-export function bulkNewThreads({ onDone } = {}) {
+export function bulkNewThreads({ onDone, initial = '' } = {}) {
   const input = el('textarea', {
-    class: 'field bulk-field',
+    class: 'field bulk-field', value: initial,
     rows: 8, 'aria-label': '一行一条事线',
     placeholder: '输入或粘贴事项名称',
   });

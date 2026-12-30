@@ -4,6 +4,7 @@ import * as repo from './repo.js';
 import * as router from './router.js';
 import { syncTopbar } from './components/topbar.js';
 import { installShortcuts } from './components/quick-jump.js';
+import { ymd } from './format.js';
 import { toast } from './ui.js';
 import { hasPendingFiles } from './drafts.js';
 import { sharedMode, SignInRequired, openSignIn, watchSharedRevisions } from './sync.js';
@@ -55,7 +56,7 @@ async function boot() {
 function watchExternalChanges() {
   const canRefresh = () => document.visibilityState === 'visible'
     && !document.querySelector('.assistant-page[aria-busy="true"]')
-    && !document.querySelector('[data-dirty="true"], .sheet, [data-editing="true"], .project-list--selecting, .inbox-list--selecting')
+    && !document.querySelector('[data-dirty="true"], .sheet, [data-editing="true"], .project-list--selecting, .inbox-list--selecting, .todo__box[aria-busy], .is-completing')
     && !document.querySelector('.work-status--picker[aria-busy="true"], .work-status--picker[aria-expanded="true"]')
     && !document.activeElement?.closest('input, textarea, .choice-menu:not(.work-status-menu)');
   let refreshing = false;
@@ -90,6 +91,17 @@ function watchExternalChanges() {
     refreshExternal();
   }
 
+  // 页面可能整夜不关。跨日后即使没有新记录也要更新日程和截止提示。
+  let day = ymd();
+  function checkDay() {
+    const current = ymd();
+    if (day === current) return;
+    day = current;
+    needsRefresh = true;
+    refreshExternal();
+  }
+  setInterval(checkDay, 30000);
+  document.addEventListener('visibilitychange', checkDay);
   document.addEventListener('visibilitychange', queueRefresh);
   window.addEventListener('focus', queueRefresh);
   repo.onExternalChange(queueRefresh);

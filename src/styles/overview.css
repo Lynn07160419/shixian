@@ -1,42 +1,10 @@
 /* 总览：主次用位置和字重区分，行之间只用细线。 */
 .app--overview { padding-bottom: 48px; }
-.home-nav { display: flex; align-items: center; gap: 4px; flex: none; }
-.home-nav__link {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 44px;
-  padding-inline: 8px;
-  color: var(--accent-ink);
-  font-size: 14px;
-  white-space: nowrap;
-}
-.home-nav__link:hover { text-decoration: underline; text-underline-offset: .24em; }
-.home-nav__kbd { margin-inline-start: 6px; font-size: 10px; height: 1.8em; color: var(--ink-3); text-decoration: none; }
-/* 只在有键盘的大屏上提示快捷键；手机上没有这个键，提示只是噪音 */
-@media (max-width: 1023px), (pointer: coarse) { .home-nav__kbd { display: none; } }
-.home-nav__count { color: var(--danger); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
-@media (max-width: 400px) {
-  .home-page .topbar__sub { display: none; }
-  /* 小屏只收紧导航间距，保留完整的文字与点按范围。 */
-  .home-nav { gap: 0; }
-  .home-nav__link { padding-inline: 5px; }
-  .home-nav__link:last-child { padding-inline-end: 0; }
-}
-.overview-hero { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 10px 16px; padding: 20px 0 18px; }
-.overview-hero > .grow { min-width: 9.5em; }
-.overview-hero__sub { margin-top: 2px; color: var(--ink-2); font-size: 14px; font-variant-numeric: tabular-nums; }
-.overview-hero__actions { display: flex; align-items: center; gap: 22px; flex: none; margin-inline-start: auto; margin-top: -3px; }
-/* 两个同级动作：同样的字号、字重和颜色；去掉按钮内边距，让文字的右边和下面输入框的右边对齐 */
-.overview-hero__actions :is(.home-schedule-link, .btn) { min-height: 44px; padding-inline: 0; font-size: 15px; font-weight: 600; color: var(--accent-ink); }
-.home-todos { margin: 20px 0 26px; }
-.home-todos__heading { margin-bottom: 4px; color: var(--ink-2); font-size: 14px; }
-.home-todos .todo__text { font-size: 15px; }
 .view-tabs { display: flex; align-items: center; gap: 26px; border-bottom: 1px solid var(--line-strong); }
 .view-tab { display: flex; align-items: center; gap: 7px; min-height: 48px; padding: 6px 0 12px; border-bottom: 2px solid transparent; margin-bottom: -1px; color: var(--ink-2); font-size: 15px; white-space: nowrap; }
 .view-tab[aria-pressed="true"] { color: var(--accent-ink); border-bottom-color: var(--accent); }
 .project {
-  padding: 16px 0;
+  padding: 15px 0;
   border-bottom: 1px solid var(--line);
 }
 .project.is-fresh { animation: fresh-row 2.2s ease-out; }
@@ -45,9 +13,9 @@
 .project__head h2 { line-height: 1.35; }
 .project__aside { display: flex; flex: none; align-items: center; gap: 20px; }
 .project__aside .task-meter { width: 128px; }
-.project__title { text-align: left; font-family: var(--font-record); font-size: 22px; line-height: 1.35; letter-spacing: .01em; overflow-wrap: anywhere; transition: color .14s ease; }
+.project__title { text-align: left; font-family: var(--font); font-size: 19px; line-height: 1.45; letter-spacing: .01em; overflow-wrap: anywhere; transition: color .14s ease; }
 .project__title:hover { color: var(--accent); }
-.project__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin-top: 5px; color: var(--ink-3); font-size: 13px; line-height: 1.5; }
+.project__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin-top: 6px; color: var(--ink-3); font-size: 13px; line-height: 1.5; }
 /* 状态选择保留 44px 的点按范围，但不再把这一行撑高 */
 .project__meta .choice-menu__button.work-status--picker { min-height: 32px; margin-block: -6px; font-size: 13px; }
 .project-list--selecting { display: grid; gap: 8px; padding-block: 8px; }
@@ -96,12 +64,12 @@
   text-underline-offset: .25em;
 }
 .work-status-option:disabled { opacity: .6; }
-.work-due { font-size: 12px; font-weight: 400; color: var(--ink-3); }
+.work-due { font-size: 13px; font-weight: 400; color: var(--ink-3); }
 .work-due[data-tone="danger"] { color: var(--danger); }
 .work-due[data-tone="warn"] { color: var(--wait); }
 .task-meter { min-width: 110px; }
-.task-meter__label { display: block; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.task-meter__track { height: 3px; overflow: hidden; background: var(--line-strong); margin-top: 8px; border-radius: 2px; }
+.task-meter__label { display: block; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.task-meter__track { height: 5px; overflow: hidden; background: #dce6e1; margin-top: 8px; border-radius: 2px; }
 .task-meter__track > span { display: block; height: 100%; background: var(--accent); transition: width .2s; }
 .work-label { font-size: 12px; color: var(--ink-3); font-weight: 400; letter-spacing: .04em; }
 
@@ -384,7 +352,7 @@
 @media (pointer: coarse) {
   .choice-menu__button.work-status--picker { min-height: 44px; }
 }
-.home-batch-tools { display: flex; align-items: center; }
+.home-batch-tools { display: flex; align-items: center; gap: 12px; }
 .home-batch-tools .btn { min-height: 44px; padding-inline: 6px; }
 .home-batch-tools .home-multi { padding-inline-end: 0; color: var(--ink-2); }
 .home-batch-actions { flex-wrap: wrap; }
@@ -393,7 +361,8 @@
 .merge-preview { margin: 10px 0; overflow-wrap: anywhere; }
 .merge-preview li + li { border-top: 1px solid var(--line); }
 .merge-preview li { padding-block: 5px; }
-button.project__title::after { content: ' ›'; font-family: var(--font); font-weight: 400; font-size: .8em; color: var(--ink-3); }
+button.project__title { display: block; width: 100%; }
+.project:has(button.project__title:hover) { background: var(--surface-2); }
 button.work-todo__text:hover > span:first-child, button.todo__text:hover { text-decoration: underline; text-underline-offset: .2em; }
 .detail-page .thread-head__facts .fact { border-bottom: 0; }
 .detail-page .topbar .btn { min-height: 38px; }
@@ -404,8 +373,6 @@ button.work-todo__text:hover > span:first-child, button.todo__text:hover { text-
   .detail-page .thread-head__time { font-size: 12px; }
 }
 
-.home-schedule-link { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent-ink); font-size: 16px; font-weight: 700; }
-.home-schedule-link:hover { text-decoration: underline; text-underline-offset: .2em; }
 .timetable-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-block: 24px; }
 .timetable-tools input { width: auto; max-width: 100%; }
 .timetable-event { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 16px; padding-block: 16px; border-bottom: 1px solid var(--line); }
@@ -414,10 +381,6 @@ button.work-todo__text:hover > span:first-child, button.todo__text:hover { text-
 .schedule-busy { margin-block: 8px 28px; }
 .schedule-busy h2 { font-size: 14px; font-family: inherit; font-weight: 400; color: var(--ink-2); }
 @media (max-width: 480px) { .timetable-event { grid-template-columns: 96px minmax(0, 1fr); gap: 12px; } }
-.schedule-dates { display: flex; align-items: center; gap: 12px; padding-block: 16px 20px; }
-.schedule-heading { display: flex; align-items: baseline; gap: 14px; margin-bottom: 10px; }
-.schedule-heading h1 { font-family: var(--font-record); font-size: 25px; }
-.schedule-heading .btn { margin-left: auto; padding-right: 0; flex: none; }
 .schedule-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 15px; }
 .schedule-table th { padding: 10px 0; border-bottom: 1px solid var(--line-strong); font-weight: 400; color: var(--ink-3); text-align: left; }
 .schedule-table th:first-child { width: 140px; }
@@ -462,7 +425,7 @@ button.work-todo__text:hover > span:first-child, button.todo__text:hover { text-
 @media (max-width: 600px) {
   .schedule-table th:first-child { width: 94px; }
   .schedule-table__time { padding-right: 14px !important; font-size: 13px; }
-  .schedule-heading h1 { font-size: 22px; }
+
 }
 .history-view .timeline:not(:has(.tl-day)) { padding-inline-start: 0; }
 .history-view .timeline:not(:has(.tl-day))::before { display: none; }
@@ -561,3 +524,10 @@ body:has(.capture-fab.is-shown) .toast-wrap { bottom: calc(80px + env(safe-area-
 .home-welcome__steps li { counter-increment: step; display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 4px; color: var(--ink-2); font-size: 15px; line-height: 1.65; }
 .home-welcome__steps li::before { content: counter(step); color: var(--accent); font-family: var(--font-record); font-size: 17px; line-height: 1.5; }
 .home-welcome__start { padding-inline: 0; font-size: 15px; }
+
+.first-todo { min-height: 44px; margin-top: 18px; font-size: 16px; }
+.ask-thread { gap: 6px; }
+.work-tasks button.work-lane__note { color: var(--accent); min-height: 34px; }
+.work-tasks button.work-lane__note:hover { text-decoration: underline; text-underline-offset: 4px; }
+.work-tasks button.work-lane__note::after { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 0 3px 8px; border-right: 1px solid; border-bottom: 1px solid; transform: rotate(45deg); }
+.work-tasks button.work-lane__note[aria-expanded=true]::after { transform: rotate(225deg); margin-bottom: 0; }

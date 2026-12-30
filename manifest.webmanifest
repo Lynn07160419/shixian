@@ -1,12 +1,12 @@
 {
   "name": "事线",
   "short_name": "事线",
-  "description": "把零散消息记到对应的事上，随时回看这件事的来龙去脉。",
+  "description": "把事情分路跟进，随手记下进展，为待办安排时间。",
   "start_url": "./index.html#/",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#EFF0EC",
-  "theme_color": "#EFF0EC",
+  "background_color": "#f8faf9",
+  "theme_color": "#f8faf9",
   "lang": "zh-CN",
   "icons": [
     {

@@ -1,41 +1,34 @@
-/* ══════════════════════════════════════════════════════════
-   事线 · 视觉方向：案卷
-   档案纸的冷灰底，宋体承担「记录」的语气，正文用黑体保证
-   小字可读性。记录用细边框围合，操作主要靠字重区分。
-   ══════════════════════════════════════════════════════════ */
-
+/* 纸面、墨绿和宋体标题在事线的所有视图中共用。 */
 :root {
-  --paper: #EFF0EC;
-  --surface: #FAFAF6;
-  --surface-2: #F4F5F0;
-  --surface-3: #E8E9E2;
+  --paper: #f8faf9;
+  --surface: #fff;
+  --surface-2: #f2f6f4;
+  --surface-3: #e9efec;
 
-  --ink: #1B1D19;
-  --ink-2: #5C6058;
-  --ink-3: #686E63;
+  --ink: #182e28;
+  --ink-2: #4a6159;
+  --ink-3: #60726d;
 
-  --line: #DFE1DA;
-  --line-strong: #C6C9BF;
+  --line: #dfe7e3;
+  --line-strong: #c1d0ca;
 
-  --accent: #2C5548;
-  --accent-ink: #22443A;
-  --accent-soft: #E3EAE5;
+  --accent: #126951;
+  --accent-ink: #105541;
+  --accent-soft: #def0e8;
 
-  --wait: #875F0D;
-  --wait-soft: #F2EAD6;
+  --wait: #94580d;
+  --wait-soft: #fff1d5;
+  --danger: #b1372c;
+  --danger-soft: #fbebe8;
 
-  --danger: #9E3826;
-  --danger-soft: #F5E6E1;
-
-  --r-sm: 5px;
-  --r: 7px;
-  --r-lg: 10px;
-  --content-width: 720px;
-
-  --shadow: 0 8px 28px rgba(27, 29, 25, .10);
+  --r-sm: 7px;
+  --r: 12px;
+  --r-lg: 16px;
+  --content-width: 760px;
+  --shadow: 0 10px 38px rgba(18,58,45,.12);
 
   /* 事线的「线」：贯穿分支与记录的竖线，以及线上的节点 */
-  --thread: #C3CABF;
+  --thread: #b7d3c7;
   --thread-node: 11px;
 
   --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
@@ -108,7 +101,7 @@ a { color: inherit; text-decoration: none; }
 }
 
 /* ── 版心 ───────────────────────────────────────────────── */
-/* 所有页面共用同一版心，切页时内容不再左右跳动。 */
+/* 详情和录入采用阅读宽度，首页宽屏在侧边展示日程。 */
 .app {
   max-width: var(--content-width);
   margin: 0 auto;
@@ -134,15 +127,16 @@ a { color: inherit; text-decoration: none; }
   background: color-mix(in srgb, var(--paper) 90%, transparent);
   backdrop-filter: saturate(160%) blur(14px);
   -webkit-backdrop-filter: saturate(160%) blur(14px);
-  border-bottom: 1px solid transparent;
+  border-bottom: 1px solid var(--line);
   transition: border-color .2s ease;
 }
 .topbar.is-stuck { border-bottom-color: var(--line); }
 
 .topbar__brand {
   font-family: var(--font-record);
-  font-size: 21px;
-  letter-spacing: .1em;
+  font-size: 23px;
+  font-weight: 600;
+  letter-spacing: .06em;
   color: var(--ink);
   white-space: nowrap;
   transition: letter-spacing .2s ease;
@@ -171,7 +165,8 @@ a { color: inherit; text-decoration: none; }
 /* 页内大标题：宋体，带记录感 */
 .record-title {
   font-family: var(--font-record);
-  font-size: 27px;
+  font-size: 31px;
+  font-weight: 600;
   line-height: 1.35;
   letter-spacing: .02em;
 }
@@ -189,7 +184,8 @@ a { color: inherit; text-decoration: none; }
 }
 .section__title {
   font-family: var(--font-record);
-  font-size: 17px;
+  font-size: 18px;
+  font-weight: 600;
   color: var(--ink);
   letter-spacing: .04em;
 }
@@ -233,3 +229,11 @@ button:disabled:hover { filter: none; }
   margin: -1px; padding: 0; overflow: hidden;
   clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
+
+.glyph { display: inline-flex; flex: none; width: 18px; height: 18px; vertical-align: -.2em; }
+.glyph svg { width: 100%; height: 100%; }
+:where(.text-link) .glyph { margin-inline-end: 5px; }
+.brand { gap: 10px; }
+.brand .topbar__sub { margin-left: 5px; font-size: 14px; letter-spacing: 0; }
+body :is(input, textarea, select) { min-width: 0; accent-color: var(--accent); }
+button, a { touch-action: manipulation; }

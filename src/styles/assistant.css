@@ -42,3 +42,33 @@
   .assistant-page .topbar .btn--sm { padding-inline: 6px; }
   .assistant-input { font-size: 16px; }
 }
+
+.assistant-welcome h1 { font-size: 30px; font-weight: 600; }
+.assistant-intents { margin-top: 30px; }
+.assistant-intents button {
+  display: grid;
+  grid-template-columns: auto auto 1fr auto;
+  gap: 14px;
+  width: 100%;
+  padding: 16px 0;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  align-items: center;
+}
+.assistant-intents button:hover { color: var(--accent); background: var(--surface-2); }
+.assistant-intents .glyph { color: var(--accent); }
+.assistant-intents small { color: var(--ink-3); font-size: 14px; font-weight: 400; text-align: right; }
+.assistant-welcome { background: url(../../assets/daybreak.svg) no-repeat right 14px / 31% auto; }
+.assistant-composer__bar button[type="submit"] { min-height: 36px; margin-bottom: 6px; }
+.schedule-draft > .text-link { margin-left: 10px; }
+@media (max-width: 620px) {
+  .assistant-welcome { background-size: 35% auto; background-position-y: 18px; }
+  .assistant-welcome h1 { font-size: 23px; margin-bottom: 24px; }
+  .assistant-welcome p { font-size: 14px; }
+  .assistant-intents { margin-top: 8px; }
+  .assistant-intents button { gap: 8px; grid-template-columns: auto minmax(max-content,auto) 1fr auto; font-size: 15px; padding-block: 13px; }
+  .assistant-intents small { font-size: 13px; }
+}
+@media (max-height: 520px) {
+  .assistant-welcome { padding-top: 14px; background: none; }
+}

@@ -38,23 +38,26 @@ export function taskMeter(thread) {
   return meter;
 }
 
-export function renderWorkMap(thread, { editing = false, revealTodoId = null, onChange } = {}) {
+export function renderWorkMap(thread, { editing = false, revealTodoId = null, expanded = new Set(), onChange } = {}) {
   // 固定位置比按最新消息重新排序更适合一眼找工作。
   const kids = [...(thread.children || [])].sort((a, b) => a.id - b.id);
   return el('div', {
     class: 'work-map',
     'aria-label': `${thread.title}的子事线`,
-  }, kids.map((kid) => workLane(kid, { editing, revealTodoId, onChange })));
+  }, kids.map((kid) => workLane(kid, { editing, revealTodoId, expanded, onChange })));
 }
 
-function workLane(thread, { editing, revealTodoId, onChange }) {
+function workLane(thread, { editing, revealTodoId, expanded, onChange }) {
   const todos = repo.todosOfThread(thread.id);
   const pending = todos.filter((todo) => !todo.done);
   const completed = todos.filter((todo) => todo.done);
   const target = todos.find((todo) => todo.id === revealTodoId);
   const showCompleted = completed.length > 0 && (!pending.length || editing || target?.done);
   const preview = thread.status === 'done' ? [] : pending.slice(0, PREVIEW_TODOS);
-  const shown = editing || (target && !target.done && !preview.includes(target)) ? pending : preview;
+  const canExpand = !editing && preview.length > 0 && pending.length > preview.length;
+  if (canExpand && target && !target.done && !preview.includes(target)) expanded.add(thread.id);
+  const expandedHere = () => canExpand && expanded.has(thread.id);
+  const shown = editing || expandedHere() || (target && !target.done && !preview.includes(target)) ? pending : preview;
   const lane = el('section', {
     class: 'work-lane', dataset: { threadId: String(thread.id), status: thread.status },
     'aria-label': thread.title,
@@ -85,8 +88,25 @@ function workLane(thread, { editing, revealTodoId, onChange }) {
 
   const taskList = el('div', { class: 'work-tasks' });
   for (const todo of shown) taskList.appendChild(workTodo(todo, { editing, onChange }));
-  if (shown.length && pending.length > shown.length) {
-    taskList.appendChild(el('p', { class: 'work-lane__note', text: `另有 ${pending.length - shown.length} 项待办` }));
+  if (canExpand) {
+    const toggle = el('button', {
+      class: 'work-lane__note', onClick: () => {
+        if (expandedHere()) {
+          expanded.delete(thread.id);
+          for (const node of [...taskList.querySelectorAll('.work-todo')].slice(preview.length)) node.remove();
+        } else {
+          expanded.add(thread.id);
+          for (const todo of pending.slice(preview.length)) toggle.before(workTodo(todo, { onChange }));
+        }
+        sync();
+      },
+    });
+    function sync() {
+      toggle.textContent = expandedHere() ? '收起待办' : `另有 ${pending.length - preview.length} 项待办`;
+      toggle.setAttribute('aria-expanded', String(expandedHere()));
+    }
+    sync();
+    taskList.appendChild(toggle);
   } else if (!todos.length && !editing && !thread.last_entry && thread.status === 'active') {
     taskList.appendChild(el('p', { class: 'work-lane__note', text: '暂无待办' }));
   }

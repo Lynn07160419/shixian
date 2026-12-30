@@ -82,3 +82,21 @@ export const icon = {
   clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.2v5.1l3.3 1.9"/></svg>',
   paperclip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.5 8.5a5 5 0 01-7-7L14 4.5a3.4 3.4 0 014.8 4.8l-8.5 8.5a1.8 1.8 0 01-2.5-2.5l7.8-7.8"/></svg>',
 };
+
+// 常用入口共用一套 24px 线条图标。路径全部来自本地常量。
+const outlines = {
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7.5 3v4m9-4v4M3 10h18M8 14h1m5 0h1m-7 3.5h1"/>',
+  tasks: '<path d="m3 6 1.5 1.5L8 4m3 2h10M3 13l1.5 1.5L8 11m3 2h10M4 20h2m5 0h10"/>',
+  pen: '<path d="m14 6 4 4M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19l-5 1Zm9 0h7"/>',
+  sparkle: '<path d="M10 3c0 6-2 8-8 9 6 1 8 3 8 9 1-6 3-8 9-9-6-1-8-3-9-9ZM19 2v6m-3-3h6"/>',
+  sort: '<path d="M4 6h11m-11 6h8M4 18h4M18 9v12m-4-4 4 4 4-4"/>',
+  folder: '<path d="M3 8V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8zm0 2h18"/>',
+  history: '<path d="M3 4v5h5M3.7 8.5A9 9 0 1 1 3 15M12 7v5l3 2"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5"/>',
+};
+
+export function glyph(name) {
+  return el('span', { class: 'glyph', 'aria-hidden': 'true', html: icon[name] ||
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${outlines[name]}</svg>` });
+}

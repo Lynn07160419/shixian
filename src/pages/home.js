@@ -1,12 +1,13 @@
 /** 首页录入、独立待办与主事项总览。 */
-import { el, icon, isComposing } from '../dom.js';
-import { go, replaceRouteQuery, attentionPath, followLink } from '../router.js';
-import { toast, sheet, focusItem } from '../ui.js';
+import { el, glyph, icon } from '../dom.js';
+import { go, replaceRouteQuery, attentionPath, queryId } from '../router.js';
+import { toast, focusItem } from '../ui.js';
 import { dueLabel, dueTone, greeting, relative } from '../format.js';
 import * as repo from '../repo.js';
 import { composerCard } from '../components/composer.js';
 import { choiceMenu, closeChoiceMenu } from '../components/choice-menu.js';
-import { bulkNewThreads } from '../components/bulk-new.js';
+import { newProject } from '../components/new-project.js';
+import { todayOverview } from '../components/today.js';
 import { mergeThreadsDialog } from '../components/merge-threads.js';
 import { confirmThreadsDeletion } from '../components/thread-delete.js';
 import { taskMeter, statusMark } from '../components/work-map.js';
@@ -21,8 +22,10 @@ const FILTER_LABELS = {
   waiting: '等回复',
   done: '已完结',
   all: '全部事项',
+  attention: '需跟进',
 };
 const EMPTY_FILTER_TEXT = {
+  attention: '今天没有到期、逾期或已等超过三天的事项',
   all: '还没有事项',
   open: '在办的事都告一段落了',
   active: '还没有推进中的事',
@@ -30,9 +33,16 @@ const EMPTY_FILTER_TEXT = {
   done: '还没有已完结的事',
 };
 
-export async function render({ query = new URLSearchParams() } = {}) {
+let controller;
+export function destroy() { controller?.abort(); }
+const ORDERS = { urgency: '提醒优先', recent: '最近进展', newest: '最新建立', title: '按名称' };
+
+export function render({ query = new URLSearchParams() } = {}) {
+  destroy();
+  controller = new AbortController();
+  const today = todayOverview(controller.signal);
   const page = el('div', { class: 'overview-page home-page' });
-  const body = el('div');
+  const body = el('div', { class: 'home-projects' });
   const quickTodos = el('section', { class: 'home-todos', 'aria-label': '首页待办' });
   const status = query.get('status');
   let filter = Object.hasOwn(FILTER_LABELS, status) ? status : 'open';
@@ -43,6 +53,14 @@ export async function render({ query = new URLSearchParams() } = {}) {
   const rows = new Map();
   const filters = choiceMenu({ label: '显示哪些事项', choices: Object.entries(FILTER_LABELS), value: filter, onSelect: setFilter });
   filters.button.classList.add('home-filter');
+  let order = Object.hasOwn(ORDERS, query.get('order')) ? query.get('order') : 'urgency';
+  const sort = choiceMenu({ label: '事项排序', choices: Object.entries(ORDERS), value: order, onSelect: key => {
+    order = key;
+    replaceRouteQuery({ order: order === 'urgency' ? null : order });
+    paintProjects();
+  } });
+  sort.node.classList.add('home-sort');
+  sort.button.prepend(glyph('sort'));
   const toggleSelect = el('button', {
     class: 'btn btn--sm home-multi', text: '多选', 'aria-expanded': 'false', onClick: () => {
       selecting = !selecting;
@@ -56,9 +74,9 @@ export async function render({ query = new URLSearchParams() } = {}) {
     else for (const thread of visible) picks.add(thread.id);
     syncSelection();
   } });
-  const tools = el('div', { class: 'home-batch-tools' }, [selectAll, toggleSelect]);
+  const tools = el('div', { class: 'home-batch-tools' }, [sort.node, selectAll, toggleSelect]);
   const toolbar = el('div', { class: 'home-filters' }, [
-    el('div', { class: 'home-filter-label' }, [el('span', { text: '显示' }), filters.node]), tools,
+    el('div', { class: 'home-filter-label' }, [filters.node]), tools,
   ]);
   const list = el('div', { class: 'project-list', 'aria-label': '事项总览' });
   const count = el('span', { class: 'small faint grow', role: 'status' });
@@ -70,27 +88,25 @@ export async function render({ query = new URLSearchParams() } = {}) {
   const welcome = el('section', { class: 'home-welcome', 'aria-labelledby': 'home-welcome-title', hidden: true }, [
     el('h2', { class: 'home-welcome__title', id: 'home-welcome-title', text: '从一件手头的事开始' }),
     el('ol', { class: 'home-welcome__steps' }, [
-      el('li', { text: '新建一件事，比如「中期音乐会」。要分几路推进，就在里面建子事线。' }),
-      el('li', { text: '每一路写下接下来要做的待办，做完就勾掉。' }),
-      el('li', { text: '收到消息、有了进展，写进上面的输入框，记到对应的事上；来不及归类就先记下来。' }),
+      el('li', { text: '新建一件事，把接下来要做的列成待办。' }),
+      el('li', { text: '有几路工作同时推进时，在事项里建子事线。' }),
+      el('li', { text: '有了进展，直接记在上面。没选归属的进展会进收件箱。' }),
     ]),
-    el('button', { class: 'btn btn--primary home-welcome__start', type: 'button', 'aria-haspopup': 'dialog', text: '新建第一件事', onClick: () => createDialog(afterCreate, openBulk) }),
+    el('button', { class: 'btn btn--primary home-welcome__start', type: 'button', 'aria-haspopup': 'dialog', text: '新建第一件事', onClick: () => newProject(afterCreate) }),
   ]);
   body.append(toolbar, list, batchBar, welcome);
   const nav = homeNav();
   const summaryLine = el('p', { class: 'overview-hero__sub' });
-  const scheduleLink = el('a', { class: 'home-schedule-link', dataset: { navKey: 'home:schedules' },
-    onClick: (event) => followLink(event, `/schedules?date=${repo.todayYmd()}`) });
-  const create = createButton(afterCreate, openBulk);
+  const create = el('button', { class: 'btn action', 'aria-haspopup': 'dialog',
+    onClick: () => newProject(afterCreate) }, [glyph('plus'), '新建事项']);
   const hero = el('div', { class: 'overview-hero' }, [
-    el('div', { class: 'grow' }, [el('h1', { class: 'record-title', text: '手头的事' }), summaryLine]),
-    el('div', { class: 'overview-hero__actions' }, [scheduleLink, create]),
+    el('div', { class: 'grow' }, [el('h1', { class: 'record-title', text: '手头的事' }), summaryLine]), create,
   ]);
   const { node: composer, refreshTargets } = composerCard({
     onSaved: ({ todo } = {}) => {
       if (!page.isConnected) return;
       paint();
-      if (todo?.thread_id === null) quickTodos.querySelector(`[data-todo-id="${todo.id}"]`)?.classList.add('is-located');
+      if (todo?.thread_id === null) showTodo(todo.id)?.classList.add('is-located');
     },
   });
   // 手机上往下翻列表后，输入框就离开了屏幕：拇指够不到顶部，记一笔要先翻回去。
@@ -113,9 +129,12 @@ export async function render({ query = new URLSearchParams() } = {}) {
       capture.setAttribute('aria-hidden', String(!shown));
       capture.tabIndex = shown ? 0 : -1;
     });
+    controller.signal.addEventListener('abort', () => watch.disconnect());
     requestAnimationFrame(() => { if (page.isConnected) watch.observe(composer); });
   }
-  page.append(topbar({ title: '事线', subtitle: greeting(), actions: [nav.node] }), hero, composer, quickTodos, body, capture);
+  today.node.append(quickTodos);
+  page.append(topbar({ title: '事线', subtitle: greeting(), actions: [nav.node] }),
+    el('div', { class: 'workspace' }, [el('div', { class: 'home-main' }, [hero, composer, body]), today.node]), capture);
   bindStickyTopbar(page);
 
   function exitSelection() {
@@ -135,12 +154,12 @@ export async function render({ query = new URLSearchParams() } = {}) {
     mergeThreadsDialog(threads, afterMerge);
   }
   function afterCreate(thread) {
+    if (!page.isConnected) { document.dispatchEvent(new Event('shixian:records-saved')); return; }
     exitSelection();
     freshId = thread?.id; setFilter(thread?.status === 'done' ? 'done' : 'open');
     const shown = freshId;
     setTimeout(() => { if (freshId === shown) freshId = null; }, 2200);
   }
-  function openBulk() { bulkNewThreads({ onDone: () => afterCreate() }); }
   function afterMerge(thread) {
     if (!page.isConnected) return;
     refreshTargets();
@@ -153,8 +172,15 @@ export async function render({ query = new URLSearchParams() } = {}) {
     paint();
   }
   let undoToast = null;
+  function showTodo(id) {
+    const row = quickTodos.querySelector(`[data-todo-id="${id}"]`);
+    if (row && !row.getClientRects().length && quickTodos.classList.contains('is-folded')) {
+      quickTodos.querySelector('.quick-expand')?.click();
+    }
+    return row;
+  }
   function afterTodoChange({ todoId, todoTitle, nextTodoId, operation }) {
-    if (!page.isConnected) return;
+    if (!page.isConnected) { document.dispatchEvent(new Event('shixian:records-saved')); return; }
     paint();
     // 和详情页一样：勾掉之后给一次反悔的机会。
     if (operation === 'complete') {
@@ -164,12 +190,13 @@ export async function render({ query = new URLSearchParams() } = {}) {
           try {
             await repo.updateTodo(todoId, { done: false });
             if (page.isConnected) afterTodoChange({ todoId, operation: 'reopen' });
+            else document.dispatchEvent(new Event('shixian:records-saved'));
           } catch (error) { toast(error.message); }
         },
       });
     }
     const id = operation === 'complete' ? nextTodoId : todoId;
-    const row = quickTodos.querySelector(`[data-todo-id="${id}"]`) || quickTodos.querySelector('[data-done="false"]');
+    const row = showTodo(id) || quickTodos.querySelector('[data-done="false"]');
     const control = operation === 'edit' ? 'button.todo__text' : '[role="checkbox"]';
     if (!focusItem(row, { control, scroll: 'nearest', mark: false })) {
       (quickTodos.querySelector('summary') || composer.querySelector('textarea')).focus({ preventScroll: true });
@@ -189,38 +216,51 @@ export async function render({ query = new URLSearchParams() } = {}) {
       || (row || adjacent)?.querySelector('h2 button') || filters.button;
     focusItem(next, { scroll: 'nearest', mark: false });
   }
+  let expanded = !!queryId(query, 'todo');
   function paint() {
-    scheduleLink.textContent = '安排表';
-    scheduleLink.href = `#/schedules?date=${repo.todayYmd()}`;
     nav.updateInboxCount();
     const todos = repo.todosOfThread(null);
     const pendingTodos = todos.filter((todo) => !todo.done).length;
     const completedOpen = quickTodos.querySelector('.work-completed')?.open;
     quickTodos.hidden = !todos.length;
+    quickTodos.classList.remove('is-folded');
     quickTodos.replaceChildren();
     if (todos.length) {
-      if (pendingTodos) quickTodos.appendChild(el('h2', { class: 'home-todos__heading', text: '待办' }));
+      if (pendingTodos) quickTodos.appendChild(el('h2', { class: 'home-todos__heading', text: '随手待办' }));
       quickTodos.appendChild(renderTodos(null, { editing: true, onChange: afterTodoChange }));
       const completed = quickTodos.querySelector('.work-completed');
       if (completed && completedOpen) completed.open = true;
+      if (pendingTodos > 3) {
+        const more = el('button', { class: 'text-link quick-expand', onClick: () => { expanded = !expanded; sync(); } });
+        function sync() {
+          quickTodos.classList.toggle('is-folded', !expanded);
+          more.textContent = expanded ? '收起' : `还有 ${pendingTodos - 3} 项`;
+          more.setAttribute('aria-expanded', String(expanded));
+        }
+        sync();
+        quickTodos.append(more);
+      }
     }
-    paintProjects(pendingTodos);
+    paintProjects();
   }
-  function paintProjects(pendingTodos = repo.todosOfThread(null).filter((todo) => !todo.done).length) {
+  function paintProjects() {
+    today.paint();
     const all = repo.listThreads({ includeDone: true });
     const validIds = new Set(all.map((thread) => thread.id));
     for (const id of picks) if (!validIds.has(id)) picks.delete(id);
     const open = all.filter((t) => t.status !== 'done');
-    const totalTodos = open.reduce((n, t) => n + t.open_todos, pendingTodos);
-    visible = all.filter((t) => filter === 'all' || (filter === 'open' ? t.status !== 'done' : filter === 'done' ? t.status === 'done' : hasStatus(t, filter)));
+    const totalTodos = repo.listTodos().filter(todo => !todo.done).length;
+    const reminders = projectReminders();
+    visible = all.filter((t) => filter === 'all' || (filter === 'open' ? t.status !== 'done' : filter === 'done' ? t.status === 'done' : filter === 'attention' ? reminders.has(t.id) : hasStatus(t, filter)));
     const summaries = {
+      attention: `${visible.length} 件需跟进`,
       all: `${all.length} 件事项`,
       open: `${open.length} 件在办 · ${totalTodos} 项待办`,
       active: `${visible.length} 件推进中`,
       waiting: `${visible.length} 件有工作在等回复`,
       done: `${visible.length} 件已完结`,
     };
-    summaryLine.textContent = visible.length ? summaries[filter] : filter === 'open' && pendingTodos ? `${pendingTodos} 项待办` : '';
+    summaryLine.textContent = visible.length ? summaries[filter] : filter === 'open' && totalTodos ? `${totalTodos} 项待办` : '';
     summaryLine.hidden = !summaryLine.textContent;
     toolbar.hidden = list.hidden = !all.length;
     if (list.querySelector('.work-status--picker[aria-expanded="true"]')) closeChoiceMenu();
@@ -238,15 +278,18 @@ export async function render({ query = new URLSearchParams() } = {}) {
     toggleSelect.textContent = selecting ? '退出多选' : '多选';
     toggleSelect.setAttribute('aria-expanded', String(selecting));
     selectAll.hidden = !selecting || !visible.length;
-    const reminders = filter === 'open' ? projectReminders() : new Map();
-    if (reminders.size) {
+    sort.node.hidden = selecting;
+    if (order === 'title') visible.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'));
+    else if (order === 'recent') visible.sort((a, b) => (b.last_entry?.occurred_at || '').localeCompare(a.last_entry?.occurred_at || ''));
+    else if (order === 'newest') visible.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id);
+    else if (reminders.size) {
       const priority = new Map([...reminders.keys()].map((id, index) => [id, index]));
       visible.sort((a, b) => (priority.get(a.id) ?? reminders.size) - (priority.get(b.id) ?? reminders.size));
     }
     list.classList.toggle('project-list--selecting', selecting);
     for (const thread of visible) {
       const row = project(thread, {
-        filter, fresh: thread.id === freshId, reminder: reminders.get(thread.id),
+        filter, fresh: thread.id === freshId, reminder: ['open', 'attention'].includes(filter) ? reminders.get(thread.id) : null,
         onStatusChange: !selecting && !thread.children.length ? afterStatusChange : null,
         onPick: selecting ? () => {
           if (picks.has(thread.id)) picks.delete(thread.id);
@@ -281,7 +324,7 @@ export async function render({ query = new URLSearchParams() } = {}) {
 
 function project(thread, { filter, fresh, reminder, onPick, onStatusChange }) {
   const path = reminder ? attentionPath(reminder) : `/thread/${thread.id}`;
-  const label = reminder?.reason || dueLabel(thread.due_date);
+  const label = thread.status === 'done' ? '' : reminder?.reason || dueLabel(thread.due_date);
   const tone = reminder?.tone || dueTone(thread.due_date);
   const root = el('article', {
     class: `project${fresh ? ' is-fresh' : ''}`, dataset: { threadId: String(thread.id), status: thread.status },
@@ -302,7 +345,7 @@ function project(thread, { filter, fresh, reminder, onPick, onStatusChange }) {
       el('div', { class: 'project__meta' }, [
         onStatusChange ? pickWorkStatus(thread, onStatusChange) : statusMark(thread),
         label ? el('span', { class: 'work-due', id: `project-due-${thread.id}`, dataset: { tone }, text: label }) : null,
-        el('span', { text: thread.last_entry ? `${relative(thread.last_activity_at)}有进展` : '还没有进展记录' }),
+        thread.last_entry ? el('span', { text: `${relative(thread.last_activity_at)}有进展` }) : null,
         filter === 'waiting' && thread.status !== 'waiting' ? el('span', { text: '有工作在等回复' }) : null,
       ]),
     ]),
@@ -336,36 +379,3 @@ function projectReminders() {
   }
   return reminders;
 }
-
-/** 新建与批量共用一个入口，写入失败仍保留表单。 */
-function createButton(onCreate, onBulk) {
-  return el('button', { class: 'btn btn--primary', text: '新建事项', 'aria-haspopup': 'dialog', onClick: () => createDialog(onCreate, onBulk) });
-}
-
-function createDialog(onCreate, onBulk) {
-  const input = el('input', { class: 'field', 'aria-label': '事项名称', placeholder: '这件事叫什么' });
-  const error = el('p', { class: 'form-error', role: 'alert' });
-  const save = el('button', { class: 'btn btn--primary grow', text: '建立', onClick: submit });
-  let saving = false;
-  const dialog = sheet({
-    title: '新建事项',
-    footer: ({ close }) => el('div', { class: 'row' }, [el('button', { class: 'btn grow', text: '取消', onClick: close }), save]),
-  });
-  dialog.body.append(input, error, el('button', {
-    class: 'text-link', text: '一次建多件', onClick: () => { dialog.close(); onBulk?.(); },
-  }));
-  async function submit() {
-    if (saving) return;
-    saving = true; save.disabled = true;
-    try {
-      const thread = await repo.createThread({ title: input.value });
-      dialog.close(); onCreate?.(thread);
-      toast(`已建「${thread.title}」`);
-    } catch (err) { error.textContent = err.message; }
-    finally { saving = false; save.disabled = false; }
-  }
-  input.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && !isComposing(event)) { event.preventDefault(); submit(); }
-  });
-}
-

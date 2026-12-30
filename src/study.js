@@ -52,3 +52,26 @@ export async function ensureScheduleAvailable(draft) {
   if (result.conflicts.length && !(draft.overlap_reason?.trim() && result.overlap_approval)) throw new ScheduleConflict(draft, result);
   return result;
 }
+
+/** 只采纳当前日期最后一次读取的结果。课表更新与事线的修订号独立。 */
+export function watchCalendar({ signal, date, loading, ready, failed, paused = () => false }) {
+  let ticket = 0;
+  async function refresh() {
+    if (signal.aborted || !sharedMode) return;
+    const selected = date();
+    const current = ++ticket;
+    const active = () => !signal.aborted && current === ticket && selected === date();
+    loading?.();
+    try {
+      const result = await readTimetable({ start: selected, end: selected });
+      if (active()) ready(result.events);
+    } catch (error) {
+      if (active()) failed(error, refresh);
+    }
+  }
+  const resume = () => { if (document.visibilityState !== 'hidden' && !paused()) refresh(); };
+  window.addEventListener('focus', resume, { signal });
+  window.addEventListener('pageshow', resume, { signal });
+  document.addEventListener('visibilitychange', resume, { signal });
+  return refresh;
+}

@@ -1,0 +1,109 @@
+/* 首页的工作区与今天并排；窄屏的同一组节点按阅读顺序收进一列。 */
+.home-nav, .home-nav__link, .home-schedule-link, .home-task-link {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.home-nav { gap: 21px; }
+.home-nav__link { min-height: 44px; gap: 7px; color: var(--ink-2); font-size: 15px; }
+.home-nav__link:hover, .home-schedule-link:hover, .home-task-link:hover { color: var(--accent); }
+.home-nav__kbd { font-size: 11px; line-height: 18px; font-family: var(--font); }
+.home-nav__count { font-size: 12px; padding: 0 5px; line-height: 18px; background: var(--accent-soft); color: var(--accent-ink); border-radius: 12px; }
+.overview-hero { display: flex; align-items: center; gap: 12px; padding: 22px 0; }
+.overview-hero > .grow { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 18px; }
+.overview-hero__sub { font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.home-projects { margin-top: 22px; }
+.home-sort .choice-menu__button { color: var(--ink-2); font-size: 14px; gap: 5px; }
+.home-sort .choice-menu__popup { inset-inline-start: auto; inset-inline-end: 0; }
+.home-batch-tools .btn { font-size: 14px; }
+.home-filter-label { color: var(--ink); }
+.home-filters { padding-bottom: 2px; }
+.home-filter { font-size: 17px; }
+.day-column { min-width: 0; }
+.day-stamp {
+  background: url(../../assets/daybreak.svg) no-repeat right 55% / 84% auto;
+  display: flex; align-items: center; gap: 12px;
+  min-height: 110px; color: var(--accent-ink);
+}
+.day-stamp strong { font: 500 58px/1 Georgia, 'Songti SC', serif; letter-spacing: -.05em; font-variant-numeric: lining-nums; }
+.day-stamp > div { display: grid; font-size: 15px; line-height: 1.5; }
+.day-stamp > div span:last-child { font-size: 14px; color: var(--ink-2); }
+.day-content { margin-top: 22px; }
+.day-list { display: block; font-weight: 400; }
+.day-list:hover .day-event__name, .day-list:hover .day-list__empty { color: var(--accent); }
+.home-schedule-link, .home-task-link { font-size: 17px; gap: 9px; min-height: 44px; width: 100%; }
+.day-content .glyph { color: var(--accent); width: 20px; height: 20px; }
+.day-content .glyph:last-child { width: 16px; height: 16px; color: var(--ink-3); margin-left: auto; }
+.day-event { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 0 18px; position: relative; padding-block: 9px; }
+.day-event__when { font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.day-event__name { line-height: 1.5; overflow-wrap: anywhere; }
+.day-event__where { color: var(--ink-3); font-size: 13px; grid-column: 2; overflow-wrap: anywhere; }
+.day-event::before, .day-event:not(:last-child)::after { content: ''; position: absolute; left: 61px; top: 21px; }
+.day-event::before { background: var(--paper); border: 1.5px solid #8bb1a2; width: 8px; height: 8px; border-radius: 50%; transform: translate(-50%,-50%); z-index: 1; }
+.day-event:not(:last-child)::after { height: 100%; width: 1px; background: var(--thread); }
+.day-event[data-live=true] { color: var(--accent-ink); font-weight: 600; }
+.day-event[data-live=true]::before { background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); border-color: var(--accent); }
+.day-event[data-live=true] .day-event__when { color: var(--accent); }
+.day-list__empty, .day-brief { font-size: 14px; color: var(--ink-3); }
+.day-tasks, .home-todos { padding-top: 16px; margin-top: 20px; border-top: 1px solid var(--line); }
+.day-urgent { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 12px; line-height: 2; color: var(--wait); }
+.day-urgent:hover { text-decoration: underline; text-underline-offset: 4px; }
+.day-overdue { color: var(--danger); }
+.home-todos__heading { font-size: 15px; color: var(--ink-2); margin-bottom: 4px; }
+.home-todos .todo__text { font-size: 15px; }
+.quick-expand { display: none; }
+
+@media (min-width: 984px) {
+  .app[data-page="home"] { max-width: 1152px; padding-inline: 44px; }
+  .home-page .topbar { height: 72px; margin-inline: 0; padding-inline: 0; }
+  .home-page :is(.project, button, a, .todo) { scroll-margin-top: 84px; }
+  .workspace { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 29vw, 356px); gap: clamp(32px, 4vw, 58px); padding-top: 34px; }
+  .home-main { min-width: 0; }
+  .home-page .overview-hero { padding: 0 0 22px; }
+  .day-column { position: relative; padding-left: clamp(27px, 3.2vw, 45px); }
+  .day-column::before { position: absolute; content: ''; inset: 4px auto 0 0; background: var(--line); width: 1px; }
+  .day-stamp { margin: -11px 0 8px; }
+}
+@media (max-width: 983px) {
+  .workspace { display: flex; flex-direction: column; }
+  .home-main, .day-column { display: contents; }
+  .day-stamp, .day-column > .weekdays { display: none; }
+  .day-content { order: 2; display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 20px; margin: 9px 0; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+  .home-projects { order: 4; margin-top: 0; }
+  .day-tasks { padding: 0; margin: 0; border: 0; }
+  .home-todos { order: 3; padding: 6px 0 10px; margin: 0; border: 0; }
+  .home-todos.is-folded .todos > .todo:nth-child(n+4) { display: none; }
+  .quick-expand { display: block; }
+  .day-event:not(:first-child), .day-event::before, .day-event:not(:last-child)::after, .day-event__where { display: none; }
+  .day-event { display: flex; gap: 6px; align-items: center; font-size: 14px; padding: 0; }
+  .day-event__name, .day-list__empty { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .home-nav__kbd { display: none; }
+  .home-task-link, .home-schedule-link { font-size: 15px; gap: 5px; width: auto; }
+  .day-content .glyph { width: 17px; height: 17px; }
+  .day-content .glyph:last-child { width: 14px; height: 14px; }
+  .day-urgent { font-size: 13px; line-height: 1.8; gap: 1px 8px; }
+  .day-list__empty, .day-brief, .day-event__when, .day-event__name { font-size: 13px; }
+}
+@media (max-width: 680px) {
+  .home-nav { gap: 12px; }
+  .home-nav__link { gap: 4px; font-size: 14px; color: var(--accent-ink); }
+  .home-nav__link .glyph, .brand .topbar__sub { display: none; }
+  .brand { gap: 6px; }
+  .brand img { width: 26px; height: 26px; }
+  .brand .topbar__brand { font-size: 20px; }
+  .home-nav__count { padding-inline: 3px; }
+  .overview-hero { padding-block: 14px; }
+  .overview-hero > .grow { gap: 0 14px; }
+  .overview-hero__sub { font-size: 13px; }
+  .project__title { font-size: 18px; }
+}
+@media (max-width: 370px) {
+  .home-nav { gap: 9px; }
+  .home-nav__link { font-size: 13px; }
+  .home-batch-tools { gap: 5px; }
+  .home-sort .glyph { display: none; }
+  .day-content { gap: 10px; }
+  .day-urgent { gap: 0 5px; font-size: 12px; }
+  .home-batch-tools .btn { padding-inline: 3px; }
+  .home-filter { font-size: 15px; }
+}

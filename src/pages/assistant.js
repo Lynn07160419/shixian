@@ -1,4 +1,7 @@
-import { el, isComposing } from '../dom.js';
+import { el, glyph, isComposing } from '../dom.js';
+import * as repo from '../repo.js';
+import { groupTasks } from '../planning.js';
+import { confirmDialog } from '../ui.js';
 import { followLink } from '../router.js';
 import { topbar, bindStickyTopbar } from '../components/topbar.js';
 import { chat, watchChat, setChatDraft, sendChat, continueChat, stopChat, newChat, readAssistantConfig, markScheduleSaved } from '../assistant.js';
@@ -14,7 +17,7 @@ export function destroy() {
 }
 
 function localPath(value) {
-  return /^\/(?:thread\/\d+(?:\/(?:records|todos))?|inbox|search|settings|schedules|timetable)?(?:\?[\w%=&:.-]*)?$/.test(value);
+  return /^\/(?:thread\/\d+(?:\/(?:records|todos))?|inbox|tasks|search|settings|schedules|timetable)?(?:\?[\w%=&:.-]*)?$/.test(value);
 }
 
 function recordLink(label, path, key) {
@@ -48,13 +51,31 @@ export async function render() {
   const retry = el('button', { class: 'btn btn--primary', text: '继续回复', onClick: () => continueChat() });
   const errorText = el('p', { role: 'alert' });
   const error = el('div', { class: 'assistant-error' }, [errorText, retry]);
-  const start = el('button', { class: 'btn btn--primary', text: '安排今天', onClick: () => send('给我今天一张完整的全天安排表，按几点到几点做什么列清楚，把课程、值班、我的任务、吃饭和休息都放在同一张表里。') });
   const unavailable = el('p', { class: 'small muted', text: '智能对话暂未启用。', hidden: true });
+  const groups = groupTasks(repo.listTodos());
+  const urgent = groups.overdue.length + groups.today.length;
+  const waiting = repo.listThreads().flatMap(t => t.children.length ? t.children : [t]).filter(t => t.status === 'waiting');
+  const prompts = [
+    ['calendar', '安排今天', '合并课表和待办', '给我一张今天的全天安排表，保留已有安排、课程和值班。结合待办的截止日安排接下来的任务，给吃饭和休息留时间。'],
+    ['tasks', '先做什么', urgent ? `${urgent} 项待办到期或逾期` : '从在办事项中挑出前三件', '请结合截止日、近期进展和今天剩下的时间，建议先做哪三件事。每件给出一个具体的下一步和原记录链接，只给建议。'],
+    ['clock', '跟进回复', waiting.length ? `${waiting.length} 条事线在等回复` : '查找还没收到的回复', '请按已等待的时间列出还在等回复的事，核对最新进展，写出需要跟进的人和一条能直接用的询问草稿。只起草，保留原记录。'],
+    ['history', '回顾最近一周', '看做完了什么、还差什么', '请按主事项整理最近七天的进展和完成的待办，标出还没解决的问题和下一步。给出原记录链接，只做回顾。'],
+  ];
+  const start = el('div', { class: 'assistant-intents' }, prompts.map(([mark, title, hint, prompt]) =>
+    el('button', { type: 'button', onClick: () => prepare(prompt) }, [
+      glyph(mark), el('span', { text: title }), el('small', { text: hint }), glyph('arrow'),
+    ])));
   const welcome = el('div', { class: 'assistant-welcome' }, [
-    el('h1', { text: '每天一张安排表' }),
-    el('p', { class: 'muted', text: '告诉我今天要做的事，或直接说要怎么调整。' }),
-    start,
+    el('h1', { text: '今天想做什么？' }),
+    el('p', { class: 'muted', text: '选一个问题改改再发，或直接写下你的想法。' }), start,
   ]);
+  async function prepare(prompt) {
+    if (input.value.trim() && input.value !== prompt && !await confirmDialog({
+      title: '替换还没发出的草稿？', message: input.value, confirmText: '替换草稿',
+    })) return;
+    input.value = prompt;
+    setChatDraft(prompt); sync(); fit(); input.focus();
+  }
   const input = el('textarea', {
     class: 'assistant-input', rows: 2, maxLength: 12000, placeholder: '问一问，或说说你要做的操作…',
     'aria-label': '向事线提问或操作记录', value: chat.draft,
@@ -78,10 +99,15 @@ export async function render() {
     ]),
   ]);
   const dock = el('div', { class: 'dock assistant-dock' }, [composer]);
-  const reset = el('button', { class: 'btn btn--sm', text: '新对话', onClick: () => { newChat(); input.value = ''; fit(); } });
+  const reset = el('button', { class: 'btn btn--sm', text: '新对话', onClick: async () => {
+    if (!await confirmDialog({ title: '开启新对话？', message: '当前对话和未发出的草稿会清空。已保存的事项和安排会保留。', confirmText: '开启新对话' })) return;
+    newChat(); input.value = ''; fit(); input.focus();
+  } });
   page.append(topbar({ back: true, title: '事线对话', actions: [reset] }), welcome, unavailable, log, activity, error, dock);
   let scheduled = false;
   let planViews = new Map();
+  let renderedCount = -1;
+  let lastMessage = null;
   disconnect = watchChat(() => {
     if (scheduled) return;
     scheduled = true;
@@ -113,6 +139,22 @@ export async function render() {
     error.hidden = !chat.error;
     errorText.textContent = chat.error;
     retry.hidden = chat.busy || !chat.config?.configured;
+    // 流式回复只更新正在生成的段落，避免每个字都重建整段历史和已确认的安排表。
+    if (renderedCount !== chat.messages.length || lastMessage !== chat.messages.at(-1)) {
+      renderHistory();
+      renderedCount = chat.messages.length;
+      lastMessage = chat.messages.at(-1);
+    }
+    log.querySelector('.assistant-partial')?.remove();
+    if (chat.partial) log.appendChild(el('article', { class: 'assistant-partial assistant-message assistant-message--assistant' }, [richText(assistantText(chat.partial, { partial: true }))]));
+    for (const view of planViews.values()) view.setBusy(chat.busy);
+    if (input.value !== chat.draft) input.value = chat.draft;
+    sync(); fit();
+    if (nearBottom && page.isConnected) requestAnimationFrame(() => {
+      if (page.isConnected) window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+    });
+  }
+  function renderHistory() {
     log.replaceChildren();
     // 每个日期只显示最新的一张草案，放在产生它的那一轮对话里。不同日期各留各的：
     // 先排今天、再排明天时，今天那张还没保存也不会被明天那张挤掉。
@@ -132,9 +174,8 @@ export async function render() {
           const key = message.tool_call_id + JSON.stringify(result.draft);
           const callId = message.tool_call_id;
           const view = planViews.get(key) || scheduleDraftPreview(result.draft, {
-            saved: !!result.saved, onSaved: schedule => markScheduleSaved(callId, schedule),
+            saved: !!result.saved, basedOn: result.basedOn, onSaved: schedule => markScheduleSaved(callId, schedule),
           });
-          view.setBusy(chat.busy);
           views.set(key, view);
           log.appendChild(view.node);
           continue;
@@ -150,12 +191,7 @@ export async function render() {
           'aria-label': message.role === 'user' ? '你' : '事线助手' }, [richText(message.role === 'assistant' ? assistantText(message.content) : message.content)]));
       }
     }
-    if (chat.partial) log.appendChild(el('article', { class: 'assistant-message assistant-message--assistant' }, [richText(assistantText(chat.partial, { partial: true }))]));
     planViews = views;
-    if (input.value !== chat.draft) input.value = chat.draft;
-    sync();
-    fit();
-    if (nearBottom && page.isConnected) requestAnimationFrame(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
   }
   async function send(text) {
     if (chat.busy || !text.trim()) return;

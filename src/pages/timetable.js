@@ -2,8 +2,8 @@ import { el } from '../dom.js';
 import { topbar, bindStickyTopbar } from '../components/topbar.js';
 import { readTimetable } from '../study.js';
 import { todayYmd } from '../repo.js';
-import { setChatDraft } from '../assistant.js';
-import { go, replaceRouteQuery } from '../router.js';
+import { askAssistant } from '../components/ask.js';
+import { replaceRouteQuery } from '../router.js';
 import { cancelledLabel, eventPlace } from '../schedule-data.js';
 
 let controller = null;
@@ -23,8 +23,7 @@ export async function render({ query = new URLSearchParams() } = {}) {
     paint();
   } });
   const chat = el('button', { class: 'btn btn--primary', text: '和 AI 调整课表', onClick: () => {
-    setChatDraft(`帮我查看 ${date} 的课表，我想调整课程或有事时间。`);
-    go('/assistant');
+    askAssistant(`帮我查看 ${date} 的课表，我想调整课程或有事时间。`);
   } });
   page.append(topbar({ back: true, title: '课表', actions: [chat], backFallback: () => `/schedules?date=${date}` }),
     el('div', { class: 'timetable-tools' }, [dateInput,

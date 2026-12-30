@@ -8,6 +8,7 @@ import { sharedMode } from './sync.js';
 const ROUTES = [
   { name: 'home', pattern: /^\/?$/, load: () => import('./pages/home.js') },
   { name: 'thread', pattern: /^\/thread\/(\d+)(?:\/(records|todos))?\/?$/, load: () => import('./pages/thread.js') },
+  { name: 'tasks', pattern: /^\/tasks\/?$/, load: () => import('./pages/tasks.js') },
   { name: 'inbox', pattern: /^\/inbox\/?$/, load: () => import('./pages/inbox.js') },
   { name: 'search', pattern: /^\/search\/?$/, load: () => import('./pages/search.js') },
   { name: 'assistant', pattern: /^\/assistant\/?$/, load: () => import('./pages/assistant.js') },
@@ -68,6 +69,14 @@ export function entryPath(entryId, threadId = null, attachmentId = null) {
   const query = new URLSearchParams({ entry: String(entryId) });
   if (attachmentId) query.set('attachment', String(attachmentId));
   return `${threadId ? `/thread/${threadId}/records` : '/inbox'}?${query}`;
+}
+
+export function todoPath(todo) {
+  return `${todo.thread_id ? `/thread/${todo.thread_id}/todos` : '/'}?todo=${todo.id}`;
+}
+
+export function schedulePath({ date, index = -1 }) {
+  return `/schedules?date=${date}${index < 0 ? '' : '&slot=' + (index + 1)}`;
 }
 
 export function attentionPath(item) {
@@ -160,7 +169,8 @@ async function handle({ locate = false } = {}) {
   const node = await mod.render({ params, query, locating: locate || (!samePage && !saved) });
   if (myToken !== token) return;
 
-  host.classList.toggle('app--overview', ['home', 'thread', 'assistant', 'schedules'].includes(matched.name));
+  host.classList.toggle('app--overview', ['home', 'thread', 'tasks', 'assistant', 'schedules'].includes(matched.name));
+  host.dataset.page = matched.name;
   host.replaceChildren(node);
   current = { name: matched.name, mod, params };
   collect();
@@ -185,6 +195,8 @@ async function handle({ locate = false } = {}) {
 }
 
 function locateItem(query) {
+  const slot = queryId(query, 'slot');
+  if (slot) return focusItem(host.querySelector(`[data-schedule-item="${slot - 1}"]`)?.closest('tr'), { control: '.slot-edit' });
   const todo = queryId(query, 'todo');
   if (todo) return focusItem(host.querySelector(`[data-todo-id="${todo}"]`), { control: '[role="checkbox"]' });
   const branch = queryId(query, 'branch');

@@ -1,8 +1,11 @@
 /** 待办列表与共用的新增、修改表单。 */
-import { el, icon, isComposing } from '../dom.js';
+import { el, glyph, icon, isComposing } from '../dom.js';
 import { toast, sheet, confirmDialog } from '../ui.js';
 import { dueLabel, dueTone } from '../format.js';
 import * as repo from '../repo.js';
+import { pickThreads } from './thread-picker.js';
+import { quickDates } from './date-tools.js';
+import { go, todoPath } from '../router.js';
 
 export function todoCheckbox(todo, onChange) {
   return el('button', {
@@ -56,13 +59,24 @@ export function renderTodos(threadId, { editing = false, onChange } = {}) {
   ]);
 }
 
+export function ownerLabel(threadId) {
+  const owner = repo.getThread(threadId);
+  const parent = owner && repo.parentOf(threadId);
+  return owner ? [parent?.title, owner.title].filter(Boolean).join(' / ') : '随手待办';
+}
+
 export function editTodo(todo, onChange) {
   const thread = repo.getThread(todo.thread_id);
   return todoForm({
     title: thread ? `修改「${thread.title}」的待办` : '修改待办', content: todo.title, dueDate: todo.due_date,
-    onSave: async (content, date) => {
-      await repo.updateTodo(todo.id, { title: content, due_date: date });
-      return { todoId: todo.id, operation: 'edit' };
+    ownerId: todo.thread_id,
+    onSave: async (content, date, owner) => {
+      const patch = {};
+      if (owner !== todo.thread_id) patch.thread_id = owner;
+      if (date !== todo.due_date) patch.due_date = date;
+      if (content !== todo.title) patch.title = content;
+      if (Object.keys(patch).length) await repo.updateTodo(todo.id, patch, { previous: todo });
+      return { todoId: todo.id, operation: 'edit', moved: owner !== todo.thread_id };
     },
     onRemove: async () => {
       const ok = await confirmDialog({
@@ -88,19 +102,44 @@ export function addTodoDialog(thread, onChange) {
   });
 }
 
-function todoForm({ title, content, dueDate, onSave, onRemove, onChange, savedText = '已保存待办' }) {
+export function newTodoDialog(onChange, dueDate = null, { content = '', ownerId = null } = {}) {
+  return todoForm({
+    title: '添加待办', content, ownerId, dueDate, savedText: '已添加待办',
+    onSave: async (content, date, owner) => {
+      const todo = await repo.addTodo(owner, content.trim(), date);
+      return { todoId: todo.id, operation: 'create' };
+    },
+    onChange,
+  });
+}
+
+function todoForm({ title, content, dueDate, ownerId, onSave, onRemove, onChange, savedText = '已保存待办' }) {
   const text = el('input', { class: 'field', value: content, placeholder: '下一步具体要做什么', 'aria-label': '待办内容' });
   const date = el('input', { class: 'field', type: 'date', value: dueDate || '', 'aria-label': '待办日期' });
   const error = el('p', { class: 'form-error', role: 'alert' });
   let saving = false;
   const save = el('button', { class: 'btn btn--primary grow', text: '保存', onClick: submit });
-  const clearDate = el('button', { class: 'btn btn--ghost', text: '清除日期', onClick: () => { date.value = ''; sync(); } });
+  const clearDate = el('button', { class: 'btn btn--ghost', text: '清除日期', onClick: () => { date.value = ''; date.dispatchEvent(new Event('input')); } });
   const remove = onRemove ? el('button', { class: 'btn btn--ghost todo-remove', text: '删除待办', onClick: () => commit(onRemove, '已删除待办') }) : null;
   const dialog = sheet({
-    title,
+    title, canDismiss: () => !saving,
     footer: ({ close }) => el('div', { class: 'row' }, [el('button', { class: 'btn grow', text: '取消', onClick: close }), save]),
   });
-  dialog.body.append(text, el('label', { class: 'field-label', text: '日期（可选）', onClick: () => date.focus() }), date,
+  dialog.body.append(text);
+  if (ownerId !== undefined) {
+    const label = el('span', { text: ownerLabel(ownerId) });
+    const choose = el('button', {
+      class: 'todo-owner', type: 'button', 'aria-haspopup': 'dialog',
+      onClick: async () => {
+        const ids = await pickThreads({ single: true, selected: ownerId ? [ownerId] : [], title: '选择待办归属' });
+        if (!ids) return;
+        ownerId = ids[0] || null;
+        label.textContent = ownerLabel(ownerId);
+      },
+    }, [glyph('folder'), '归属', label, glyph('down')]);
+    dialog.body.append(choose);
+  }
+  dialog.body.append(el('label', { class: 'input-block' }, ['截止日（可选）', date]), quickDates(date),
     el('div', { class: 'row' }, [clearDate, remove]), error);
   function sync() {
     clearDate.hidden = !date.value;
@@ -109,17 +148,26 @@ function todoForm({ title, content, dueDate, onSave, onRemove, onChange, savedTe
   }
   async function commit(run, message) {
     if (saving) return;
-    saving = true; sync();
+    saving = true;
+    const controls = dialog.panel.querySelectorAll('button, input');
+    controls.forEach(node => { node.disabled = true; });
     try {
       const result = await run();
       if (!result) return;
-      dialog.close(); onChange?.(result); toast(message);
+      dialog.close();
+      onChange?.(result);
+      if (result.moved) {
+        const todo = repo.getTodo(result.todoId);
+        toast(`已移到「${ownerLabel(todo.thread_id)}」`, {
+          action: '查看待办', onAction: () => go(todoPath(todo)), duration: 5500,
+        });
+      } else toast(message);
     } catch (err) { error.textContent = err.message; }
-    finally { saving = false; save.disabled = !text.value.trim(); if (remove) remove.disabled = false; }
+    finally { saving = false; controls.forEach(node => { node.disabled = false; }); sync(); }
   }
   function submit() {
     if (!text.value.trim()) return;
-    commit(() => onSave(text.value, date.value || null), savedText);
+    commit(() => onSave(text.value, date.value || null, ownerId), savedText);
   }
   text.addEventListener('input', sync);
   date.addEventListener('input', sync);

@@ -11,6 +11,9 @@ import { renderWorkMap, taskMeter } from '../src/components/work-map.js';
 import { render as settings } from '../src/pages/settings.js';
 import { start } from '../src/router.js';
 import { executeAssistantTool } from '../src/assistant-actions.js';
+import { render as tasks } from '../src/pages/tasks.js';
+import { editRecord } from '../src/components/entry-actions.js';
+import { editSlot } from '../src/components/slot-editor.js';
 import { render as schedules } from '../src/pages/schedules.js';
 import { scheduleDraftPreview, scheduleTable, markScheduleNow } from '../src/components/schedule.js';
 import { openQuickJump } from '../src/components/quick-jump.js';
@@ -60,6 +63,209 @@ async function run() {
   const assistantAction = (name, args, expectedRevision = repo.revision()) => executeAssistantTool({
     id: 'regression-action', function: { name, arguments: JSON.stringify(args) },
   }, assistantTools, { expectedRevision });
+  await test('新建事项和整张清单一起保存，任一项失败都不留下空事项', async () => {
+    await rejects(() => repo.createThread({ title: '样例', todos: ['准备', '  '] }), '还没写内容');
+    equal(repo.dump().threads, []);
+    equal(repo.dump().todos, []);
+    mount(home());
+    button(document, '新建事项').click();
+    type(document.querySelector('.sheet [aria-label="事项名称"]'), '样例项目');
+    type(document.querySelector('.sheet [aria-label="初始待办"]'), '1. 收集材料\n- 联系确认\n收集材料');
+    button(document.querySelector('.sheet'), '明天').click();
+    button(document, '建立').click();
+    await waitFor(() => repo.listTodos().length === 2 && !document.querySelector('.sheet'));
+    const [owner] = repo.listThreads();
+    equal([owner.title, owner.due_date], ['样例项目', repo.addDays(repo.todayYmd(), 1)]);
+    equal(repo.todosOfThread(owner.id).map(item => item.title), ['收集材料', '联系确认']);
+  });
+  await test('日期建议需点选，随手待办移进事项后记录、日期和安排关联都保留', async () => {
+    const owner = await thread();
+    mount(home());
+    const box = document.querySelector('.compose--home textarea');
+    type(box, '明天寄出样品');
+    const suggested = document.querySelector('.date-suggestion');
+    assert(!suggested.hidden && !repo.listTodos().length);
+    suggested.click();
+    button(document, '存为待办').click();
+    await waitFor(() => repo.listTodos().length);
+    const [todo] = repo.listTodos();
+    const date = repo.addDays(repo.todayYmd(), 1);
+    equal([todo.thread_id, todo.title, todo.due_date], [null, '明天寄出样品', date]);
+    await repo.saveSchedule({ date, title: '安排', items: [{ text: '打包', time: '09:00–09:30', todo_id: todo.id }] });
+    mount(tasks());
+    button(document, todo.title).click();
+    document.querySelector('.todo-owner').click();
+    document.querySelector(`[data-choice-key="thread:${owner.id}"]`).click();
+    button(document, '确认归属').click();
+    await waitFor(() => document.querySelector('.todo-owner').textContent.includes(owner.title));
+    button(document, '保存').click();
+    await waitFor(() => repo.getTodo(todo.id).thread_id === owner.id);
+    equal(repo.todosOfThread(null).length, 0);
+    equal(repo.getTodo(todo.id).due_date, date);
+    equal(repo.scheduleOn(date).items[0].thread_id, owner.id);
+    equal(document.querySelector('.task-origin a').textContent, owner.title);
+  });
+  await test('从进展提取下一步时沿用归属，原文、附件和记录数量不变', async () => {
+    const owner = await thread();
+    const content = '补一张示意图\n附件是旧版';
+    await repo.recordEntry({ content, threadIds: [owner.id], attachments: [{ name: '样例.txt', blob: new Blob(['旧版']) }] });
+    const [entry] = repo.entriesOfThread(owner.id);
+    editRecord(entry);
+    button(document, '根据这条记录加待办').click();
+    const input = document.querySelector('.sheet [aria-label="待办内容"]');
+    equal(input.value, '补一张示意图');
+    type(input, '更新示意图');
+    button(input.closest('.sheet'), '保存').click();
+    await waitFor(() => repo.listTodos().length && !document.querySelector('.sheet'));
+    equal(repo.todosOfThread(owner.id)[0].title, '更新示意图');
+    equal(repo.entriesOfThread(owner.id).map(e => e.content), [content]);
+    equal(await repo.dump({ includeBlobs: true }).attachments[0].blob.text(), '旧版');
+  });
+  await test('搜索和快捷跳转能找到已保存的安排，同名任务先列未来再列过去', async () => {
+    const today = repo.todayYmd();
+    for (const day of [-2, -3, 3, 2]) {
+      await repo.saveSchedule({ date: repo.addDays(today, day), title: '整日计划',
+        items: [{ time: '17:00–18:00', text: '复核样稿' }, { time: '09:30–10:00', text: '收集材料' }] });
+    }
+    const matches = repo.searchSchedules('收集材料');
+    equal(matches.map(hit => hit.date), [2, 3, -2, -3].map(day => repo.addDays(today, day)));
+    equal(repo.searchSchedules(matches[0].date)[0].index, -1);
+    mount(await searchPage({ query: new URLSearchParams({ q: '收集材料' }) }));
+    const first = document.querySelector('.search-result');
+    equal(first.dataset.navKey, `plan:${matches[0].id}:1`);
+    assert(first.textContent.includes('09:30–10:00'));
+    const dialog = openQuickJump();
+    type(dialog.body.querySelector('.jump__input'), '复核样稿');
+    assert(dialog.body.querySelector('.jump__option.is-active').textContent.includes(matches[0].date));
+    dialog.close();
+  });
+  await test('清单区分逾期、完成与已完结事项，搜索仍能找回旧待办', async () => {
+    const today = repo.todayYmd();
+    const owner = await repo.createThread({ title: '样例项目', due_date: today });
+    const stale = await repo.addTodo(owner.id, '核对清单', repo.addDays(today, -1));
+    const old = await repo.createThread({ title: '早期样例', todos: ['上次的清单'] });
+    const [archive] = repo.todosOfThread(old.id);
+    await repo.updateThread(old.id, { status: 'done' });
+    const done = await repo.addTodo(null, '完成的清单', today);
+    await repo.updateTodo(done.id, { done: true });
+    equal(repo.attentionItems()[0].todo.id, stale.id);
+    mount(tasks());
+    equal(document.querySelectorAll('.task-row').length, 1);
+    equal(document.querySelector('[data-group="overdue"] .todo__text').textContent, stale.title);
+    mount(tasks({ query: new URLSearchParams({ view: 'done' }) }));
+    equal(document.querySelector('.task-row .todo__text').textContent, done.title);
+    mount(await searchPage({ query: new URLSearchParams({ q: '清单' }) }));
+    for (const todo of [archive, done, stale]) assert(document.querySelector(`.search-result[data-nav-key="todo:${todo.id}"]`));
+  });
+  await test('批量改期只操作筛选结果，撤销分别恢复有日期和无日期的待办', async () => {
+    const owner = await repo.createThread({ title: '样例项目', todos: ['样例甲', '样例乙'] });
+    const [first, second] = repo.todosOfThread(owner.id);
+    await repo.updateTodo(first.id, { due_date: '2030-02-01' });
+    const untouched = await repo.addTodo(null, '别的任务');
+    mount(tasks({ query: new URLSearchParams({ q: owner.title }) }));
+    button(document, '批量改期').click();
+    button(document, '全选这 2 项').click();
+    type(document.querySelector('.sheet input[type=date]'), '2030-02-04');
+    button(document, '给 2 项改期').click();
+    const dates = () => [first, second, untouched].map(item => repo.getTodo(item.id).due_date);
+    await waitFor(() => document.querySelector('.toast')?.textContent.includes('2 项截止日'));
+    equal(dates(), ['2030-02-04', '2030-02-04', null]);
+    button(document.querySelector('.toast'), '撤销').click();
+    await waitFor(() => !repo.getTodo(second.id).due_date);
+    equal(dates(), ['2030-02-01', null, null]);
+  });
+  await test('手动排时间先拦截重叠，改开始时间保留时长，保存不丢旧勾选和专注节奏', async () => {
+    const date = '2030-02-04';
+    const todo = await repo.addTodo(null, '样例任务');
+    const focus = { work_minutes: 25, session_minutes: 25, break_minutes: 5 };
+    const before = await repo.saveSchedule({ date, title: '样例安排',
+      items: [{ text: todo.title, time: '08:00–08:30', focus, done: true }] }, { manual: true });
+    let saved;
+    editSlot({ date, todo, onSaved: day => { saved = day; } });
+    const input = document.querySelector('.sheet [aria-label="开始时间"]');
+    await waitFor(() => input.value);
+    equal(input.value, '08:30');
+    type(input, '08:15');
+    button(document, '保存').click();
+    await waitFor(() => document.querySelector('.sheet .form-error').textContent.includes('重叠'));
+    equal(repo.scheduleOn(date), before);
+    type(input, '09:15');
+    equal(document.querySelector('.sheet [aria-label="结束时间"]').value, '09:45');
+    button(document, '保存').click();
+    await waitFor(() => saved === date);
+    const [old, added] = repo.scheduleOn(date).items;
+    equal(old.focus, focus);
+    equal([old.done, added.todo_id, added.done], [true, todo.id, false]);
+    await repo.updateTodo(todo.id, { done: true });
+    const backup = await serializeBackup(repo.dump({ includeBlobs: true }));
+    await repo.restore(backup);
+    equal(repo.scheduleOn(date).items.map(item => item.done), [true, true]);
+  });
+  await test('待办和原事项移除后，安排保留时间与完成状态，旧链接解除', async () => {
+    const date = '2030-02-04';
+    const owner = await thread();
+    const todo = await repo.addTodo(owner.id, '完成样稿');
+    await repo.saveSchedule({ date, title: '样例', items: [{ time: '08:00–08:30', text: todo.title, todo_id: todo.id }] });
+    await repo.updateTodo(todo.id, { done: true });
+    await repo.deleteTodo(todo.id);
+    const row = () => repo.scheduleOn(date).items[0];
+    equal([row().thread_id, row().todo_id], [owner.id, null]);
+    await repo.deleteThread(owner.id);
+    equal([row().thread_id, row().todo_id, row().time, row().text, row().done], [null, null, '08:00–08:30', todo.title, true]);
+  });
+  await test('另一端改了同一字段时保留新值，互不影响的改动可以合并', async () => {
+    const previous = await repo.addTodo(null, '旧标题');
+    await repo.updateTodo(previous.id, { title: '新标题' });
+    await rejects(() => repo.updateTodo(previous.id, { title: '未更新窗口' }, { previous }), '刚有更新');
+    await repo.updateTodo(previous.id, { due_date: '2030-02-04' }, { previous });
+    const saved = repo.getTodo(previous.id);
+    equal([saved.title, saved.due_date], ['新标题', '2030-02-04']);
+  });
+  await test('跨天移动避开目标日的时段，两天同时提交，旧窗口的移动不会复制出第二份', async () => {
+    const date = '2030-02-04', target = '2030-02-05';
+    const todo = await repo.addTodo(null, '材料', date);
+    const item = { text: '写样稿', time: '09:00–10:00', todo_id: todo.id };
+    const first = await repo.saveSchedule({ date, title: '原定计划', items: [item, { text: '核对', time: '11:00–11:30' }] });
+    const other = await repo.saveSchedule({ date: target, title: '次日计划', items: [{ text: '样例', time: '09:00–09:30' }] });
+    function openMove() {
+      editSlot({ date, index: 0, onSaved: (day, removed, i) => { result = [day, removed, i]; } });
+      const input = document.querySelector('.sheet [aria-label="安排日期"]');
+      type(input, target);
+      input.dispatchEvent(new Event('change'));
+    }
+    let result;
+    openMove();
+    button(document, '移动并保存').click();
+    await waitFor(() => document.querySelector('.sheet .form-error').textContent.includes('重叠'));
+    type(document.querySelector('.sheet [aria-label="开始时间"]'), '09:30');
+    await repo.setScheduleItemDone(first.id, 0, true);
+    button(document, '移动并保存').click();
+    await waitFor(() => document.querySelector('.sheet .form-error').textContent.includes('有更新'));
+    equal(repo.scheduleOn(target), other);
+    equal(repo.scheduleOn(date).items.length, 2);
+    closeSheets();
+    openMove();
+    type(document.querySelector('.sheet [aria-label="开始时间"]'), '09:30');
+    button(document, '移动并保存').click();
+    await waitFor(() => result);
+    equal(result, [target, false, 1]);
+    equal(repo.scheduleOn(date).items.map(row => row.text), ['核对']);
+    equal(repo.scheduleOn(target).items[1], { ...repo.scheduleOn(target).items[1], ...item, done: true, time: '09:30–10:30' });
+    equal(repo.getTodo(todo.id).due_date, date);
+  });
+  await test('已在别处改过同日安排，重新打开对话仍不能用旧草案覆盖', async () => {
+    const date = '2030-02-04';
+    const draft = { date, title: '样例安排', items: [{ time: '09:00–09:30', text: '准备' }] };
+    const before = await repo.saveSchedule(draft);
+    const proposed = await assistantAction('propose_schedule', draft);
+    equal(proposed.basedOn, before.updated_at);
+    await repo.setScheduleItemDone(before.id, 0, true);
+    const view = scheduleDraftPreview(proposed.draft, { basedOn: proposed.basedOn });
+    mount(view.node);
+    assert(view.node.querySelector('button').disabled);
+    assert(!view.node.querySelector('a[href*="schedules"]').hidden);
+    assert(view.node.textContent.includes('已有更新'));
+  });
   await test('草案先展示再保存，勾选关联待办，备份恢复后按日期保留', async () => {
     const owner = await thread('保留的事项');
     const todo = await repo.addTodo(owner.id, '处理申请');
@@ -393,6 +599,28 @@ async function run() {
     try { await rejects(() => repo.recordEntry({ content: '失败记录', threadIds: [t.id], attachments: [{ blob: new Blob(['x']) }] }), '空间不足'); }
     finally { IDBObjectStore.prototype.put = original; }
     equal(recordCount(), 0); equal((await db.getAll('entries')).length, 0); equal((await db.getAll('links')).length, 0);
+  });
+  await test('附件写完后正文保存失败，附件一同回滚，随后可以重试', async () => {
+    const owner = await thread();
+    const original = IDBObjectStore.prototype.put;
+    const writes = [];
+    const draft = { content: '原始草稿', threadIds: [owner.id],
+      attachments: ['甲', '乙'].map(name => ({ name: name + '.txt', blob: new Blob([name]) })) };
+    IDBObjectStore.prototype.put = function (...args) {
+      writes.push(this.name);
+      if (this.name === 'entries') throw new DOMException('quota', 'QuotaExceededError');
+      return original.apply(this, args);
+    };
+    try { await rejects(() => repo.recordEntry(draft), '空间不足'); }
+    finally { IDBObjectStore.prototype.put = original; }
+    equal(writes.slice(0, 2), ['attachments', 'attachments']);
+    equal((await db.getAll('attachments')).length, 0);
+    equal((await db.getAll('entries')).length, 0);
+    await repo.recordEntry(draft);
+    await repo.load();
+    const [saved] = repo.entriesOfThread(owner.id);
+    equal(saved.content, draft.content);
+    equal(await Promise.all(saved.attachments.map(a => a.blob.text())), ['甲', '乙']);
   });
   await test('请求成功但事务随后取消，不能报保存成功', async () => {
     const original = IDBObjectStore.prototype.put;

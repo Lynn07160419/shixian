@@ -1,13 +1,15 @@
 /** 首页和事项详情的录入。 */
 
-import { el, icon, isComposing } from '../dom.js';
+import { el, glyph, icon, isComposing } from '../dom.js';
 import { toast, sheet } from '../ui.js';
 import { go, entryPath } from '../router.js';
 import { choiceMenu } from './choice-menu.js';
 import { pickThreads } from './thread-picker.js';
 import { pickOccurredAt } from './time-picker.js';
 import { prepareFile, readableSize, kindOf, isImage } from '../media.js';
-import { dueLabel, momentLabel } from '../format.js';
+import { quickDates } from './date-tools.js';
+import { suggestedDay, dayName } from '../planning.js';
+import { dueLabel, momentLabel, shortDate } from '../format.js';
 import * as repo from '../repo.js';
 import { getDraft, saveDraft, hasDraft, getDraftTarget, saveDraftTarget } from '../drafts.js';
 
@@ -159,7 +161,7 @@ function dueControl(value, onChange) {
           el('button', { class: 'btn btn--primary grow', text: '确定', onClick: () => { set(input.value || null); close(); } }),
         ]),
       });
-      dialog.body.appendChild(input);
+      dialog.body.append(input, quickDates(input));
       if (due) dialog.body.appendChild(el('button', {
         class: 'text-link', text: '清除日期', onClick: () => { set(null); dialog.close(); },
       }));
@@ -167,11 +169,11 @@ function dueControl(value, onChange) {
   });
   function set(next) { due = next; render(); onChange(); }
   function render() {
-    button.textContent = due ? dueLabel(due) : '截止日';
+    button.replaceChildren(glyph('calendar'), due ? dueLabel(due) : '截止日');
     button.setAttribute('aria-label', due ? `截止日，${dueLabel(due)}` : '截止日');
   }
   render();
-  return { button, value: () => due, reset: () => set(null) };
+  return { button, value: () => due, reset: () => set(null), set };
 }
 
 /** 创建隐藏的文件选择器 */
@@ -226,7 +228,7 @@ function createComposer({ threadId = null, kind = 'progress', scope = null, onSa
   let saving = false;
   const input = el('textarea', {
     class: 'compose__input', rows: 1, value: draft.content,
-    placeholder: home ? '写下要记的内容…' : todoOnly ? '写下下一步要做什么…' : '写下最新进展…',
+    placeholder: home ? '记下进展或待办…' : todoOnly ? '写下下一步要做什么…' : '写下最新进展…',
     'aria-label': home ? '记录内容' : todoOnly ? '新增待办内容' : '这件事的新进展',
   });
   const tray = todoOnly ? null : fileTray({ compact: !home, list: draft.files, onChange: notifyFiles });
@@ -234,6 +236,11 @@ function createComposer({ threadId = null, kind = 'progress', scope = null, onSa
   const due = home || todoOnly ? dueControl(draft.dueDate, sync) : null;
   const chips = home ? el('div', { class: 'compose__chosen row wrap' }) : null;
   const pickBtn = home ? el('button', { class: 'chip-add compose__pick', type: 'button', text: '归到事项', 'aria-haspopup': 'dialog' }) : null;
+  pickBtn?.prepend(glyph('folder'));
+  const suggestion = due ? el('button', {
+    class: 'date-suggestion', type: 'button', hidden: true,
+    onClick: () => { due.set(suggestion.value); input.focus(); },
+  }) : null;
   const attachBtn = todoOnly ? null : el('button', {
     class: 'chip-add', type: 'button', 'aria-label': '加图片或文件',
   }, [el('span', { class: 'when-ico', html: icon.paperclip, 'aria-hidden': 'true' }), '附件']);
@@ -258,7 +265,7 @@ function createComposer({ threadId = null, kind = 'progress', scope = null, onSa
   const actions = el('div', { class: 'compose__actions', role: home ? 'group' : null, 'aria-label': home ? '保存为' : null }, [saveBtn, todoBtn]);
   const bar = el('div', { class: 'compose__bar' }, [options, picker, actions]);
   const root = el('div', { class: home ? 'compose compose--home' : 'compose compose--detail' }, [
-    scope, input, chips, when?.chip, tray?.node, fileHint, attachmentNote, bar,
+    scope, input, suggestion, chips, when?.chip, tray?.node, fileHint, attachmentNote, bar,
   ]);
   const fit = autogrow(input, 180);
 
@@ -275,7 +282,16 @@ function createComposer({ threadId = null, kind = 'progress', scope = null, onSa
     draft.content = input.value;
     draft.threadIds = chosen.map((t) => t.id);
     if (when) draft.occurredAt = when.value();
-    if (due) draft.dueDate = due.value() || '';
+    if (due) {
+      draft.dueDate = due.value() || '';
+      const date = !draft.dueDate && !draft.files.length && suggestedDay(draft.content);
+      suggestion.hidden = !date;
+      if (date) {
+        suggestion.value = date;
+        suggestion.title = dayName(date);
+        suggestion.textContent = `设为 ${shortDate(date)} 截止`;
+      }
+    }
     saveDraft(key, draft);
     if (fileHint) {
       fileHint.hidden = !draft.missingFiles;
@@ -290,7 +306,10 @@ function createComposer({ threadId = null, kind = 'progress', scope = null, onSa
       saveBtn.textContent = home ? '存为进展' : preparingFiles ? '处理附件…' : saving ? '保存中…' : '保存进展';
       saveBtn.disabled = saving || preparingFiles || (!hasText && !hasFiles);
     }
-    if (todoBtn) todoBtn.disabled = saving || !hasText || hasFiles;
+    if (todoBtn) {
+      todoBtn.disabled = saving || !hasText || hasFiles;
+      todoBtn.textContent = home ? '存为待办' : '添加待办';
+    }
     if (attachmentNote) {
       attachmentNote.hidden = !hasFiles;
       if (hasFiles) todoBtn.setAttribute('aria-describedby', attachmentNote.id);

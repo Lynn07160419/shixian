@@ -220,6 +220,38 @@ test('shared sync applies changes across two devices on an existing database', {
     assert.equal(await phone.dump({ includeBlobs: true }).attachments.find((file) => file.id === 1).blob.text(), fileBytes.toString());
   });
 
+  await t.test('清单与多天安排共用完成状态，旧窗口不能覆盖，批量改期遇到冲突整批不写', async () => {
+    await desktop.load();
+    const owner = await desktop.createThread({ title: '样例项目', todos: ['准备提纲', '核对材料'] });
+    const [first, second] = desktop.todosOfThread(owner.id);
+    const slots = ['2030-02-04', '2030-02-05'];
+    const draft = { title: '样例安排', items: [{ time: '09:00–09:45', text: '第一段', todo_id: first.id }] };
+    const saved = await desktop.saveSchedule({ ...draft, date: slots[0] });
+    await desktop.saveSchedule({ ...draft, date: slots[1] });
+    await phone.load();
+    await phone.updateTodo(first.id, { done: true });
+    await desktop.load();
+    await assert.rejects(desktop.saveSchedule({ ...draft, date: slots[0] }, {
+      expectedScheduleVersion: saved.updated_at, manual: true,
+    }), /有更新/);
+    for (const day of slots) assert.equal(desktop.scheduleOn(day).items[0].done, true);
+    await desktop.setScheduleItemDone(saved.id, 0, false);
+    await phone.load();
+    assert.equal(phone.getTodo(first.id).done, false);
+    assert.equal(phone.scheduleOn(slots[1]).items[0].done, false);
+    const batch = [first, second].map(({ id, title }) => ({ id, title, from: null, to: slots[0] }));
+    const undo = await phone.changeDueDates(batch);
+    await desktop.load();
+    await desktop.updateTodo(second.id, { due_date: slots[1] });
+    await phone.load();
+    await assert.rejects(phone.changeDueDates(undo), /已有变化/);
+    assert.equal(phone.getTodo(first.id).due_date, slots[0]);
+    assert.equal(phone.getTodo(second.id).due_date, slots[1]);
+    await phone.updateTodo(first.id, { thread_id: null });
+    await desktop.load();
+    assert.equal(desktop.scheduleOn(slots[0]).items[0].thread_id, null);
+  });
+
   await t.test('commit notifications deliver the latest readable revision and catch up after reconnect', async () => {
     const eventsUrl = '/api/shixian/events';
     assert.equal((await nativeFetch(origin + eventsUrl)).status, 401);

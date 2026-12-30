@@ -50,3 +50,23 @@
 
 .access-action:hover { text-decoration: underline; }
 .access-action:disabled { color: var(--ink-3); }
+
+.sign-in-page h1 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 128px;
+  font-size: 36px;
+  font-weight: 600;
+  background: url(../../assets/daybreak.svg) no-repeat right bottom / 77% auto;
+}
+.sign-in-page .access-action {
+  width: 100%;
+  border-radius: var(--r-sm);
+  justify-content: center;
+  background: var(--accent);
+  color: white;
+  margin-top: 8px;
+}
+.sign-in-page .access-action:hover { text-decoration: none; background: var(--accent-ink); }
+.sign-in-page .access-action:disabled { opacity: .65; }

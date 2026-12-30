@@ -12,6 +12,7 @@
 import * as idb from './db.js';
 import { sharedMode, readSharedSnapshot, updateSharedSnapshot } from './sync.js';
 import { validateSchedule } from './schedule-data.js';
+import { ymd as todayYmd, addDays } from './format.js';
 
 const STATUS = { active: '在推进', waiting: '等对方回话', done: '已完结' };
 
@@ -50,6 +51,7 @@ function index() {
     entries: new Map(state.entries.map((row) => [row.id, row])),
     children: group(state.threads, 'parent_id'),
     todos: group(state.todos, 'thread_id'),
+    todoById: new Map(state.todos.map((row) => [row.id, row])),
     attachments: group(state.attachments, 'entry_id'),
     entryIds: group(state.links, 'thread_id', (row) => row.entry_id),
     threadIds: group(state.links, 'entry_id', (row) => row.thread_id),
@@ -61,6 +63,12 @@ function index() {
 
 function nowIso() {
   return new Date().toISOString();
+}
+
+// 安排的更新时间也是编辑时的版本号，连续写入同一毫秒仍需可区分。
+function scheduleVersion(previous) {
+  const last = Date.parse(previous?.updated_at);
+  return Number.isFinite(last) ? new Date(Math.max(Date.now(), last + 1)).toISOString() : nowIso();
 }
 
 /**
@@ -127,6 +135,9 @@ function mutate(change, expectedRevision) {
       changes?.postMessage(data.revision);
       return result;
     } catch (error) {
+      if (!sharedMode && /preparing Blob\/File data/i.test(error?.message || '')) {
+        throw new Error('这个窗口无法在本地保存附件。请换用普通窗口，或移除附件后再保存。');
+      }
       if (error?.name === 'QuotaExceededError' || /quota/i.test(error?.message || '')) {
         throw new Error('本地空间不足，这次没有保存。输入内容还在，请先腾出空间再试。');
       }
@@ -187,9 +198,8 @@ export function childrenOf(threadId) {
 }
 
 export function parentOf(threadId) {
-  const t = state.threads.find((x) => x.id === Number(threadId));
-  if (!t?.parent_id) return null;
-  return state.threads.find((x) => x.id === t.parent_id) || null;
+  const t = index().threads.get(Number(threadId));
+  return t?.parent_id ? index().threads.get(t.parent_id) || null : null;
 }
 
 /**
@@ -314,7 +324,11 @@ export function knownTitles() {
 }
 
 export async function createThread(options) {
-  const id = await mutate((data) => makeThread(data, options).id, options.expectedRevision);
+  const id = await mutate((data) => {
+    const thread = makeThread(data, options);
+    for (const title of options.todos || []) makeTodo(data, thread.id, title);
+    return thread.id;
+  }, options.expectedRevision);
   return getThread(id);
 }
 function makeThread(data, { title, status = 'active', due_date = null, counterpart = '', parent_id = null, created_at = nowIso() }) {
@@ -460,6 +474,7 @@ export function deleteThreads(threadIds, reviewed = null, { expectedRevision } =
     data.threads = data.threads.filter((t) => !ids.has(t.id));
     data.links = data.links.filter((l) => !ids.has(l.thread_id));
     data.todos = data.todos.filter((t) => !ids.has(t.thread_id));
+    releaseScheduleLinks(data, todos, ids);
     data.entries = data.entries.map((e) => orphaned.has(e.id) ? { ...e, is_inbox: true } : e);
     data.attachments = data.attachments.filter((a) => !ids.has(a.thread_id) || a.entry_id != null)
       .map((a) => ids.has(a.thread_id) ? { ...a, thread_id: null } : a);
@@ -599,56 +614,118 @@ export function detachEntry(entryId, threadId, { expectedRevision } = {}) {
 
 /* ── 待办 ───────────────────────────────────────────────── */
 
+function compareTodos(a, b) {
+  if (a.done !== b.done) return a.done ? 1 : -1;
+  return (a.due_date || '9999').localeCompare(b.due_date || '9999')
+    || (a.created_at || '').localeCompare(b.created_at || '') || a.id - b.id;
+}
+
 export function todosOfThread(threadId) {
   const id = threadId === null ? null : Number(threadId);
-  return state.todos
-    .filter((t) => t.thread_id === id)
-    .sort((a, b) => {
-      if (a.done !== b.done) return a.done ? 1 : -1;
-      const ad = a.due_date || '9999';
-      const bd = b.due_date || '9999';
-      if (ad !== bd) return ad.localeCompare(bd);
-      return (a.created_at || '').localeCompare(b.created_at || '');
-    });
+  return [...(index().todos.get(id) || [])].sort(compareTodos);
+}
+
+export function getTodo(id) { return index().todoById.get(Number(id)) || null; }
+
+/** 完结事项里没勾掉的待办留在原处，仍可通过搜索找回。 */
+export function listTodos({ includeArchived = false, keyword = '' } = {}) {
+  const query = keyword.trim().toLowerCase();
+  const sorted = index().sortedTodos ??= [...state.todos].sort(compareTodos);
+  return sorted.filter(todo => (!query || todo.title.toLowerCase().includes(query))
+    && (includeArchived || todo.done || getThread(todo.thread_id)?.status !== 'done'));
+}
+
+function makeTodo(data, threadId, title, dueDate = null) {
+  const owner = threadId === null ? null : requireRow(data, 'threads', threadId).id;
+  const row = { id: nextId(data, 'todos'), thread_id: owner, title: titleText(title),
+    done: false, done_at: null, due_date: validDate(dueDate), sort_order: 0, created_at: nowIso() };
+  data.todos = [...data.todos, row];
+  return row;
 }
 
 export function addTodo(threadId, title, dueDate = null, { expectedRevision } = {}) {
-  return mutate((data) => {
-    const owner = threadId === null ? null : requireRow(data, 'threads', threadId).id;
-    const row = { id: nextId(data, 'todos'), thread_id: owner, title: titleText(title),
-      done: false, done_at: null, due_date: validDate(dueDate), sort_order: 0, created_at: nowIso() };
-    data.todos = [...data.todos, row];
-    return row;
-  }, expectedRevision);
+  return mutate(data => makeTodo(data, threadId, title, dueDate), expectedRevision);
 }
-export function updateTodo(id, patch, { expectedRevision } = {}) {
+
+// 在清单、安排表或对话中修改同一项待办时，一并更新已关联的安排，备份与页面一致。
+function storeTodo(data, previous, next) {
+  const moved = previous.thread_id !== next.thread_id;
+  data.schedules = data.schedules.map(schedule => {
+    const owner = item => moved && (!item.thread_id || item.thread_id === previous.thread_id)
+      ? next.thread_id : item.thread_id;
+    const changed = item => item.todo_id === next.id && (item.done !== next.done || item.thread_id !== owner(item));
+    if (!schedule.items.some(changed)) return schedule;
+    return { ...schedule, updated_at: scheduleVersion(schedule), items: schedule.items.map(item => changed(item)
+      ? { ...item, thread_id: owner(item), done: next.done } : item) };
+  });
+  return replaceRow(data, 'todos', next);
+}
+
+export function updateTodo(id, patch, { expectedRevision, previous } = {}) {
   return mutate((data) => {
     const row = requireRow(data, 'todos', id);
+    if (previous && Object.keys(patch).some(key => row[key] !== previous[key] && row[key] !== patch[key])) {
+      throw new Error('这项待办刚有更新，请重新打开后修改。');
+    }
     const next = { ...row };
     if ('title' in patch) next.title = titleText(patch.title);
     if ('due_date' in patch) next.due_date = validDate(patch.due_date);
+    if ('thread_id' in patch && row.thread_id !== patch.thread_id) {
+      next.thread_id = patch.thread_id === null ? null : requireRow(data, 'threads', patch.thread_id).id;
+    }
     if ('done' in patch) {
       next.done = !!patch.done;
       next.done_at = next.done ? (row.done_at || nowIso()) : null;
     }
-    return replaceRow(data, 'todos', next);
+    return storeTodo(data, row, next);
   }, expectedRevision);
 }
+// 改期和撤销都核对选中的旧值。另一台设备改了其中一项时，整批保持原样。
+export function changeDueDates(changes) {
+  return mutate(data => {
+    const pending = new Map(changes.map(change => [change.id, change]));
+    const conflict = '选中的待办已有变化，请重新查看后再改期。';
+    if (!pending.size || pending.size !== changes.length) throw new Error(conflict);
+    const undo = [];
+    data.todos = data.todos.map(todo => {
+      const change = pending.get(todo.id);
+      if (!change) return todo;
+      if (todo.done || todo.title !== change.title || todo.due_date !== change.from) throw new Error(conflict);
+      const date = validDate(change.to);
+      undo.push({ id: todo.id, title: todo.title, from: date, to: todo.due_date });
+      pending.delete(todo.id);
+      return { ...todo, due_date: date };
+    });
+    if (pending.size) throw new Error(conflict);
+    return undo;
+  });
+}
+
 export function deleteTodo(id, { expectedRevision } = {}) {
-  return mutate((data) => { data.todos = data.todos.filter((t) => t.id !== Number(id)); }, expectedRevision);
+  return mutate((data) => {
+    data.todos = data.todos.filter((t) => t.id !== Number(id));
+    releaseScheduleLinks(data, new Set([Number(id)]));
+  }, expectedRevision);
+}
+
+// 删除待办或事项时保留安排文字、时段和勾选，解除已失效的链接。
+function releaseScheduleLinks(data, todoIds, threadIds = new Set()) {
+  data.schedules = data.schedules.map(schedule => {
+    const affected = item => todoIds.has(item.todo_id) || threadIds.has(item.thread_id);
+    if (!schedule.items.some(affected)) return schedule;
+    return { ...schedule, updated_at: scheduleVersion(schedule), items: schedule.items.map(item => !affected(item) ? item : {
+      ...item,
+      todo_id: todoIds.has(item.todo_id) ? null : item.todo_id,
+      thread_id: threadIds.has(item.thread_id) ? null : item.thread_id,
+    }) };
+  });
 }
 
 /** 所有未完成、今天或更早到期的待办 */
 export function dueTodos(limit = 6) {
   const today = todayYmd();
-  return state.todos
-    .filter((t) => !t.done && t.due_date && t.due_date <= today && getThread(t.thread_id)?.status !== 'done')
-    .sort((a, b) => a.due_date.localeCompare(b.due_date))
-    .slice(0, limit)
-    .map((t) => {
-      const thread = state.threads.find((x) => x.id === t.thread_id);
-      return { ...t, thread };
-    });
+  return listTodos().filter(t => !t.done && t.due_date && t.due_date <= today)
+    .slice(0, limit).map(t => ({ ...t, thread: index().threads.get(t.thread_id) }));
 }
 
 /* ── 「现在该处理」汇总 ────────────────────────────────── */
@@ -687,7 +764,9 @@ export function attentionItems(limit = 8) {
   }
 
   for (const td of dueTodos(Infinity)) {
-    put({ kind: 'todo', reason: td.due_date < today ? '待办逾期' : '今天该做', tone: td.due_date < today ? 'danger' : 'warn', todo: td, thread: td.thread, weight: 1.5, sort: td.due_date });
+    const overdue = td.due_date < today;
+    put({ kind: 'todo', reason: overdue ? '待办逾期' : '今天该做', tone: overdue ? 'danger' : 'warn',
+      todo: td, thread: td.thread, weight: overdue ? 0.5 : 1.5, sort: td.due_date });
   }
 
   return [...picked.values()]
@@ -696,6 +775,31 @@ export function attentionItems(limit = 8) {
 }
 
 /* ── 搜索 ───────────────────────────────────────────────── */
+
+/** 搜已保存的安排。先列今天和接下来的日期，再按由近到远的顺序回查。 */
+export function searchSchedules(keyword, limit = 100) {
+  const query = keyword.trim().toLowerCase();
+  if (!query) return [];
+  const today = todayYmd();
+  const upcoming = [], past = [];
+  for (const schedule of listSchedules()) {
+    (schedule.date >= today ? upcoming : past).push(schedule);
+  }
+  const results = [];
+  for (const { id, date, title, items } of upcoming.reverse().concat(past)) {
+    const before = results.length;
+    for (const [index, item] of items.entries()) {
+      if (!item.text.toLowerCase().includes(query)) continue;
+      results.push({ id, date, title: item.text, time: item.time, index });
+      if (results.length >= limit) return results;
+    }
+    if (before === results.length && (date.includes(query) || title.toLowerCase().includes(query))) {
+      results.push({ id, date, title, time: '', index: -1 });
+      if (results.length >= limit) return results;
+    }
+  }
+  return results;
+}
 
 export function searchThreads(keyword, limit = 8, { includeDone = false } = {}) {
   const q = keyword.trim().toLowerCase();
@@ -758,36 +862,44 @@ export function listSchedules() {
 
 export function scheduleOn(date) { return state.schedules.find((row) => row.date === date) || null; }
 
-export function saveSchedule({ date, title, items, overlap_reason, overlap_approval }, { expectedRevision, expectedScheduleVersion } = {}) {
-  return mutate((data) => {
-    const previous = data.schedules.find((row) => row.date === date);
-    if (expectedScheduleVersion !== undefined && (previous?.updated_at || null) !== expectedScheduleVersion) {
-      throw new Error('这天的安排刚有更新，请重新查看后再确认。');
-    }
-    const time = nowIso();
-    const schedule = {
-      id: previous?.id || nextId(data, 'schedules'), date, title: title.trim(),
-      created_at: previous?.created_at || time, updated_at: time,
-      items: items.map((item) => {
-        const todo = item.todo_id ? data.todos.find((row) => row.id === item.todo_id) : null;
-        const old = previous?.items.find((row) => item.todo_id ? row.todo_id === item.todo_id : row.text === item.text);
-        const thread = data.threads.find((row) => row.id === item.thread_id);
-        if (item.todo_id && !todo && old?.todo_id !== item.todo_id) throw new Error('关联的待办已不存在，请重新安排。');
-        if (item.thread_id && !thread && old?.thread_id !== item.thread_id) throw new Error('关联的事项已不存在，请重新安排。');
-        return { time: item.time.trim(), text: item.text.trim(), thread_id: thread?.id || null,
-          todo_id: todo?.id || null, done: todo ? todo.done : old?.done || false,
-          ...(item.focus ? { focus: { ...item.focus } } : {}) };
-      }),
-    };
-    if (overlap_reason?.trim() && overlap_approval) {
-      schedule.overlap_reason = overlap_reason.trim();
-      schedule.overlap_approval = overlap_approval;
-    }
-    validateSchedule(schedule);
-    if (previous) replaceRow(data, 'schedules', schedule);
-    else data.schedules = [...data.schedules, schedule];
-    return schedule;
-  }, expectedRevision);
+export function saveSchedule(draft, { expectedRevision, expectedScheduleVersion, manual = false } = {}) {
+  return mutate(data => writeSchedule(data, draft, expectedScheduleVersion, manual), expectedRevision);
+}
+
+// 跨天挪动时一起保存两天，任一天已更新就撤回整个修改。
+export function saveEditedSchedules(changes) {
+  return mutate(data => changes.map(({ draft, version }) => writeSchedule(data, draft, version, true)));
+}
+
+function writeSchedule(data, { date, title, items, overlap_reason, overlap_approval }, expectedScheduleVersion, manual) {
+  const previous = data.schedules.find((row) => row.date === date);
+  if (expectedScheduleVersion !== undefined && (previous?.updated_at || null) !== expectedScheduleVersion) {
+    throw new Error('这天的安排刚有更新，请重新查看后再确认。');
+  }
+  const time = scheduleVersion(previous);
+  const schedule = {
+    id: previous?.id || nextId(data, 'schedules'), date, title: title.trim(),
+    created_at: previous?.created_at || time, updated_at: time,
+    items: items.map((item) => {
+      const todo = item.todo_id ? data.todos.find((row) => row.id === item.todo_id) : null;
+      const old = previous?.items.find((row) => item.todo_id ? row.todo_id === item.todo_id : row.text === item.text);
+      const owner = item.thread_id ?? todo?.thread_id;
+      const thread = data.threads.find((row) => row.id === owner);
+      if (item.todo_id && !todo && old?.todo_id !== item.todo_id) throw new Error('关联的待办已不存在，请重新安排。');
+      if (owner && !thread && old?.thread_id !== owner) throw new Error('关联的事项已不存在，请重新安排。');
+      return { time: item.time.trim(), text: item.text.trim(), thread_id: thread?.id || null,
+        todo_id: todo?.id || null, done: todo ? todo.done : manual ? !!item.done : old?.done || false,
+        ...(item.focus ? { focus: { ...item.focus } } : {}) };
+    }),
+  };
+  if (overlap_reason?.trim() && overlap_approval) {
+    schedule.overlap_reason = overlap_reason.trim();
+    schedule.overlap_approval = overlap_approval;
+  }
+  validateSchedule(schedule);
+  if (previous) replaceRow(data, 'schedules', schedule);
+  else data.schedules = [...data.schedules, schedule];
+  return schedule;
 }
 
 export function setScheduleItemDone(id, index, done, { expectedUpdatedAt } = {}) {
@@ -797,8 +909,11 @@ export function setScheduleItemDone(id, index, done, { expectedUpdatedAt } = {})
     if (!Number.isSafeInteger(index) || !schedule.items[index]) throw new Error('这项安排已不存在，请刷新后再试。');
     const item = schedule.items[index];
     const todo = data.todos.find((row) => row.id === item.todo_id);
-    if (todo) replaceRow(data, 'todos', { ...todo, done, done_at: done ? todo.done_at || nowIso() : null });
-    replaceRow(data, 'schedules', { ...schedule, updated_at: nowIso(),
+    if (todo) {
+      storeTodo(data, todo, { ...todo, done, done_at: done ? todo.done_at || nowIso() : null });
+      return;
+    }
+    replaceRow(data, 'schedules', { ...schedule, updated_at: scheduleVersion(schedule),
       items: schedule.items.map((row, i) => i === index ? { ...row, done } : row) });
   });
 }
@@ -847,19 +962,4 @@ export async function stats() {
   };
 }
 
-export { STATUS };
-
-/* ── 日期小工具（放这里避免循环依赖） ──────────────────── */
-
-export function todayYmd(d = new Date()) {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-export function addDays(ymd, n) {
-  const [y, m, d] = ymd.split('-').map(Number);
-  const dt = new Date(y, m - 1, d + n);
-  return todayYmd(dt);
-}
+export { STATUS, todayYmd, addDays };

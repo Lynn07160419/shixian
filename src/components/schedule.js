@@ -1,5 +1,5 @@
-import { el } from '../dom.js';
-import { followLink } from '../router.js';
+import { el, glyph } from '../dom.js';
+import { followLink, todoPath } from '../router.js';
 import * as repo from '../repo.js';
 import { validateSchedule, dailyScheduleRows, cancelledLabel } from '../schedule-data.js';
 import { ensureScheduleAvailable, checkSchedule } from '../study.js';
@@ -13,14 +13,14 @@ export function rememberScheduleDraft(draft, availability) {
 
 const RHYTHM = { focus: '专注', break: '休息', buffer: '机动' };
 
-export function scheduleTable(schedule, { interactive = false, onChange, events = [] } = {}) {
+export function scheduleTable(schedule, { interactive = false, onChange, onEdit, events = [] } = {}) {
   const body = el('tbody');
   for (const item of dailyScheduleRows(schedule, events)) {
     const index = item.index;
-    const todo = item.todo_id ? repo.dump().todos.find(row => row.id === item.todo_id) : null;
+    const todo = item.todo_id ? repo.getTodo(item.todo_id) : null;
     const done = !item.fixed && (todo ? todo.done : item.done);
     const thread = !item.fixed && repo.getThread(todo?.thread_id || item.thread_id);
-    const path = todo ? `${todo.thread_id ? `/thread/${todo.thread_id}/todos` : '/'}?todo=${todo.id}`
+    const path = todo ? todoPath(todo)
       : thread ? `/thread/${thread.id}` : null;
     const cancelled = item.cancelled ? cancelledLabel(item.text) : null;
     const label = (cancelled ? cancelled.name : item.text) + (item.place ? `（${item.place}）` : '');
@@ -40,11 +40,15 @@ export function scheduleTable(schedule, { interactive = false, onChange, events 
       dataset: { scheduleItem: String(index) }, text: done ? '✓' : '',
       onClick: () => onChange(index, !done),
     }) : null;
+    const edit = onEdit && item.checkable ? el('button', {
+      type: 'button', class: 'slot-edit', 'aria-label': `修改安排「${item.text}」`, 'aria-haspopup': 'dialog',
+      dataset: { navKey: `slot:${schedule.id}:${index}` }, onClick: () => onEdit(index),
+    }, [glyph('pen')]) : null;
     body.appendChild(el('tr', { dataset: { done: String(!!done), fixed: String(!!item.fixed), nested: String(!!item.nested),
       cancelled: String(!!item.cancelled), start: String(item.start), end: String(item.end) } }, [
       el('td', { class: 'schedule-table__time', text: item.time || '待安排' }),
       el('td', {}, [el('div', { class: 'schedule-table__item' }, [checkbox,
-        el('div', { class: 'schedule-task' }, [el('div', { class: 'schedule-task__head' }, [title, tag]), rhythm])])]),
+        el('div', { class: 'schedule-task' }, [el('div', { class: 'schedule-task__head' }, [title, tag]), rhythm]), edit])]),
     ]));
   }
   return el('table', { class: 'schedule-table' }, [
@@ -73,20 +77,26 @@ export function markScheduleNow(table, minute) {
 }
 
 /** A persistent inline plan: reading or continuing the chat never cancels it. */
-export function scheduleDraftPreview(draft, { saved = false, onSaved } = {}) {
+export function scheduleDraftPreview(draft, { saved = false, basedOn, onSaved } = {}) {
   const preview = { ...draft, items: draft.items.map(item => ({ ...item, done: false })) };
   validateSchedule(preview);
-  const version = repo.scheduleOn(draft.date)?.updated_at || null;
+  // null 表示生成草案时还没有这天的安排。字段缺失则是旧对话，不能据此覆盖已保存的安排。
+  const version = basedOn === undefined ? null : basedOn;
   const node = el('section', { class: 'schedule-draft', 'aria-label': '全天安排表', dataset: { saved: String(saved) } });
   const table = el('div');
   const note = el('p', { class: 'schedule-overlap small muted', hidden: true });
   const error = el('p', { class: 'form-error', role: 'alert' });
   const save = el('button', { class: 'btn btn--primary', text: '保存安排', onClick: submit });
-  node.append(el('h2', { text: `${draft.date} · 全天安排` }), table, note, error, save);
+  const path = `/schedules?date=${draft.date}`;
+  const open = el('a', { class: 'text-link', href: '#' + path, text: '查看当天安排', onClick: e => followLink(e, path) });
+  node.append(el('h2', { text: `${draft.date} · 全天安排` }), table, note, error, save, open);
   let reviewed = reviews.get(draftKey(draft));
   let saving = false, busy = false;
   function sync() {
-    save.disabled = saving || busy || saved || !reviewed;
+    const stale = !saved && (repo.scheduleOn(draft.date)?.updated_at || null) !== version;
+    open.hidden = !saved && !stale;
+    if (stale) error.textContent = '这天的安排已有更新。请查看最新安排，告诉我还要改哪里。';
+    save.disabled = saving || busy || saved || stale || !reviewed;
     save.textContent = saving ? '正在保存…' : saved ? '已保存' : reviewed?.overlap_approval ? '按指定时间保存' : '保存安排';
   }
   function review(value) {
@@ -99,7 +109,7 @@ export function scheduleDraftPreview(draft, { saved = false, onSaved } = {}) {
     sync();
   }
   async function submit() {
-    if (saving || busy || saved || !reviewed) return;
+    if (saving || busy || saved || !reviewed || save.disabled) return;
     saving = true; error.textContent = ''; sync();
     try {
       const latest = await ensureScheduleAvailable(draft);

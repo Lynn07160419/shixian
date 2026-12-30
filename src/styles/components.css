@@ -1205,3 +1205,59 @@ kbd {
 /* 弹层没有输入框时，焦点落在弹层本身，只是为了让键盘和读屏从这里开始；
    整个弹层画一圈焦点框没有意义，反而像出了错。 */
 .sheet:focus-visible { outline: none; }
+
+/* 填充色只用于当前表单的主操作。 */
+.btn.action, .sheet__foot .btn--primary, .assistant-composer__bar button[type="submit"] {
+  background: var(--accent);
+  color: white;
+  font-size: 15px;
+  min-height: 40px;
+  padding-inline: 15px;
+  border-radius: 9px;
+  transition: background .15s;
+}
+:is(.btn.action, .sheet__foot .btn--primary, .assistant-composer__bar button[type="submit"]):not(:disabled):hover {
+  text-decoration: none;
+  background: var(--accent-ink);
+}
+.sheet__head { align-items: baseline; }
+.sheet__title { font-weight: 600; font-size: 22px; }
+.sheet__body .field { min-height: 44px; }
+.sheet__body textarea.field { min-height: 86px; }
+.sheet__body input[type="date"], .sheet__body input[type="time"] { appearance: none; }
+.sheet__foot .btn { font-size: 15px; min-height: 44px; }
+.input-block { display: grid; gap: 6px; margin-block: 12px 4px; font-size: 14px; color: var(--ink-2); }
+.input-block .field { color: var(--ink); }
+.quick-dates { display: flex; gap: 2px 8px; flex-wrap: wrap; }
+.quick-dates button { min-height: 42px; padding-inline: 5px; font-size: 14px; color: var(--ink-2); }
+.quick-dates button:is(:hover,[aria-pressed="true"]) { color: var(--accent); text-decoration: underline; text-underline-offset: 6px; }
+.todo-owner, .slot-binding { margin-top: 6px; display: flex; width: 100%; align-items: center; gap: 8px; font-size: 14px; color: var(--ink-2); text-align: left; min-height: 42px; }
+.todo-owner span:nth-of-type(2), .slot-binding span:not(.glyph) { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--accent); }
+.slot-binding button { flex: none; }
+.todo__box, .schedule-check { border-color: #92a9a0; border-radius: 6px; }
+.date-suggestion { font-size: 14px; color: var(--accent); background: var(--accent-soft); padding: 4px 10px; margin-block: 3px; border-radius: var(--r-sm); }
+.compose__options .glyph { width: 16px; height: 16px; }
+.compose__options .chip-add { display: inline-flex; align-items: center; gap: 5px; }
+.compose { padding: 13px 16px 4px; border-color: #ccd9d3; }
+.compose__input { min-height: 42px; }
+.compose__bar { margin-top: 4px; padding-block: 2px; }
+.compose__bar .compose__save:not(:disabled) { color: var(--accent); }
+.compose__bar .compose__save:disabled { opacity: 1; }
+.compose__save { transition: color .14s; }
+.compose__actions { gap: 16px; }
+.jump__option .jump__meta { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 36%; }
+@media (max-width: 600px) {
+  .compose { padding: 10px 12px 1px; }
+  .compose__input { min-height: 35px; }
+  .compose__bar { padding-block: 0; gap: 0 8px; }
+  .compose__options { column-gap: 14px; }
+  .compose--home .compose__actions { justify-content: flex-end; }
+  .compose--home:not(:focus-within)[data-dirty="false"] .compose__actions { display: none; }
+  .compose--home .compose__options { width: 100%; justify-content: space-between; }
+  .compose--home .compose__options .chip-add { font-size: 14px; }
+  .btn.action { font-size: 14px; padding-inline: 12px; min-height: 44px; }
+}
+@media (max-width: 410px) {
+  .compose--home .compose__options :is(.glyph, .when-ico) { display: none; }
+  .compose--home .compose__options { column-gap: 8px; }
+}

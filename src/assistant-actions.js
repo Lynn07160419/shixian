@@ -1,7 +1,7 @@
 import * as repo from './repo.js';
 import { confirmDialog } from './ui.js';
 import { confirmThreadsDeletion } from './components/thread-delete.js';
-import { entryPath } from './router.js';
+import { entryPath, todoPath } from './router.js';
 import { rememberScheduleDraft } from './components/schedule.js';
 import { prepareScheduleDraft } from './schedule-data.js';
 import { ensureScheduleAvailable } from './study.js';
@@ -84,7 +84,12 @@ function requireRecord(table, id) {
 
 function readRecords(args) {
   const data = repo.dump();
-  const linked = (id) => data.links.filter((link) => link.entry_id === id).map((link) => link.thread_id);
+  const owners = new Map();
+  for (const { entry_id, thread_id } of data.links) {
+    if (!owners.has(entry_id)) owners.set(entry_id, []);
+    owners.get(entry_id).push(thread_id);
+  }
+  const linked = id => owners.get(id) || [];
   const ownerIds = Object.hasOwn(args, 'thread_id')
     ? new Set([args.thread_id, ...repo.childrenOf(args.thread_id).map((child) => child.id)]) : null;
   let rows = data[args.kind].filter((row) => {
@@ -144,9 +149,10 @@ export async function executeAssistantTool(call, tools, { expectedRevision } = {
   switch (name) {
     case 'propose_schedule': {
       const draft = prepareScheduleDraft(args);
+      const basedOn = repo.scheduleOn(draft.date)?.updated_at || null;
       const availability = await ensureScheduleAvailable(draft);
       rememberScheduleDraft(draft, availability);
-      return { ok: true, modified: false, proposed: true, draft,
+      return { ok: true, modified: false, proposed: true, draft, basedOn,
         instruction: '页面已在对话中展示一张包含课程和值班的完整全天表。用户可继续聊天修改同一张表，满意后点保存；没有取消、没有保存失败，不再问A/B/C或复述一遍表格。' };
     }
     case 'create_thread':
@@ -187,11 +193,11 @@ export async function executeAssistantTool(call, tools, { expectedRevision } = {
     }
     case 'add_todo': {
       const todo = await repo.addTodo(args.thread_id, args.title, args.due_date, options);
-      return success(`已添加待办「${todo.title}」`, `${todo.thread_id ? `/thread/${todo.thread_id}/todos` : '/'}?todo=${todo.id}`, { id: todo.id });
+      return success(`已添加待办「${todo.title}」`, todoPath(todo), { id: todo.id });
     }
     case 'update_todo': {
       const todo = await repo.updateTodo(args.id, args.patch, options);
-      return success(`${todo.done ? '已完成' : '已更新'}待办「${todo.title}」`, `${todo.thread_id ? `/thread/${todo.thread_id}/todos` : '/'}?todo=${todo.id}`, { id: todo.id });
+      return success(`${todo.done ? '已完成' : '已更新'}待办「${todo.title}」`, todoPath(todo), { id: todo.id });
     }
     case 'delete_entry':
     case 'delete_todo':

@@ -1,6 +1,7 @@
 import { el, isComposing } from '../dom.js';
 import { confirmDialog, sheet, toast } from '../ui.js';
 import { toLocalInput, truncate } from '../format.js';
+import { newTodoDialog } from './todo-list.js';
 import * as repo from '../repo.js';
 
 export function editRecord(entry, { removableFrom = [], onChange, canDelete = true } = {}) {
@@ -41,11 +42,19 @@ export function editRecord(entry, { removableFrom = [], onChange, canDelete = tr
   if (entry.attachments.length) dialog.body.appendChild(el('div', { class: 'record-edit__field' }, [
     el('span', { class: 'field-label', text: '附件' }), files,
   ]));
-  const actions = belongs || canDelete ? el('div', { class: 'record-edit__actions' }, [
-    belongs,
+  const followUp = el('button', {
+    class: 'text-link', text: '根据这条记录加待办', 'aria-haspopup': 'dialog', onClick: () => {
+      const owners = entry.thread_ids.filter(id => repo.getThread(id)?.status !== 'done');
+      newTodoDialog(() => { dialog.close(); onChange?.(entry.id); }, null, {
+        content: entry.content.trim().split(/\r?\n/)[0], ownerId: owners.length === 1 ? owners[0] : null,
+      });
+    },
+  });
+  const actions = el('div', { class: 'record-edit__actions' }, [
+    followUp, belongs,
     canDelete ? deleteRecordButton(entry, { onChange: () => { dialog.close(); onChange?.(entry.id); } }) : null,
-  ]) : null;
-  if (actions) dialog.body.appendChild(actions);
+  ]);
+  dialog.body.appendChild(actions);
   dialog.body.appendChild(error);
   for (const file of entry.attachments) {
     const button = el('button', {

@@ -135,6 +135,19 @@ async function test(name, scenario, run) {
 const card = () => document.querySelector('.schedule-draft');
 const save = () => card().querySelector('button').click();
 
+await test('快捷问题只填草稿，取消替换后保留原文', 'inline', async () => {
+  const choices = document.querySelectorAll('.assistant-intents button');
+  const input = document.querySelector('.assistant-input');
+  assert(choices.length === 4);
+  choices[0].click();
+  assert(input.value.includes('安排表') && chat.draft === input.value);
+  const before = input.value;
+  choices[1].click();
+  await wait(() => document.querySelector('.sheet'));
+  document.querySelector('.sheet button[aria-label="关闭"]').click();
+  await wait(() => !document.querySelector('.sheet'));
+  assert(before === input.value && chat.draft === before && posts.length === 0);
+});
 await test('安排直接留在对话中，不等待确认就能继续聊天', 'inline', async () => {
   await sendChat('给我一张全天表'); await wait(() => !!card());
   assert(!chat.busy && writes === 0 && posts.length === 2);

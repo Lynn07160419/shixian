@@ -1,9 +1,10 @@
-/** 搜索：事线名 + 进展正文一起搜。 */
+/** 一次查找事项、待办、已保存的安排、进展和附件。 */
 
 import { el, debounce, isComposing } from '../dom.js';
-import { go, entryPath, replaceRouteQuery } from '../router.js';
+import { go, entryPath, todoPath, schedulePath, replaceRouteQuery } from '../router.js';
 import { emptyState } from '../ui.js';
-import { relative, truncate } from '../format.js';
+import { ownerLabel } from '../components/todo-list.js';
+import { dueLabel, relative, truncate } from '../format.js';
 import * as repo from '../repo.js';
 import { topbar, bindStickyTopbar } from '../components/topbar.js';
 import { recentThreadIds } from '../components/quick-jump.js';
@@ -15,7 +16,7 @@ export async function render({ query = new URLSearchParams() } = {}) {
   const input = el('input', {
     class: 'field',
     type: 'search',
-    placeholder: '搜事线、相关人、记录或附件', 'aria-label': '搜索事线、记录或附件',
+    placeholder: '搜事项、待办、安排、进展或附件', 'aria-label': '搜索事项、相关人、待办、安排、进展或附件',
     autocomplete: 'off', value: query.get('q') || '', dataset: { initialFocus: 'true', navKey: 'search-input' },
   });
 
@@ -48,8 +49,8 @@ export async function render({ query = new URLSearchParams() } = {}) {
       const all = repo.listThreads({ includeDone: true });
       if (!all.length) {
         results.appendChild(emptyState({
-          title: '还没有事线',
-          hint: '回首页建一条，之后就能在这儿搜。',
+          title: '输入关键词查找',
+          hint: '可以搜待办、安排、进展和附件。',
         }));
         return;
       }
@@ -66,8 +67,10 @@ export async function render({ query = new URLSearchParams() } = {}) {
 
     const threads = repo.searchThreads(q, 100, { includeDone: true });
     const entries = repo.searchEntries(q, 100);
+    const todos = repo.listTodos({ includeArchived: true, keyword: q }).slice(0, 100);
+    const schedules = repo.searchSchedules(q);
 
-    if (!threads.length && !entries.length) {
+    if (!threads.length && !entries.length && !todos.length && !schedules.length) {
       const waiting = repo.inboxCount();
       const empty = emptyState({ title: '没找到', hint: '换个词试试。' });
       if (waiting) empty.appendChild(el('button', {
@@ -83,6 +86,33 @@ export async function render({ query = new URLSearchParams() } = {}) {
       results.appendChild(section(`事线 ${threads.length}`, [threadList(threads, q, matchingRecordIds)]));
     }
 
+    if (todos.length) {
+      const rows = todos.map(todo => el('button', {
+        class: 'thread search-result', dataset: { navKey: `todo:${todo.id}` }, onClick: event => open(todoPath(todo), event),
+      }, [
+        el('div', { class: 'inbox-text' }, highlight(todo.title, q)),
+        el('div', { class: 'thread__sub' }, [
+          el('span', { class: 'thread__last', text: ownerLabel(todo.thread_id) }),
+          el('span', { class: 'thread__meta', text: todo.done ? '已完成'
+            : repo.getThread(todo.thread_id)?.status === 'done' ? '事项已完结' : dueLabel(todo.due_date) }),
+          returnNote(),
+        ]),
+      ]));
+      results.append(section(`待办 ${todos.length}`, [el('div', { class: 'threads' }, rows)]));
+    }
+    if (schedules.length) {
+      const rows = schedules.map(hit => el('button', {
+        class: 'thread search-result', dataset: { navKey: `plan:${hit.id}:${hit.index}` },
+        onClick: event => open(schedulePath(hit), event),
+      }, [
+        el('div', { class: 'inbox-text' }, highlight(hit.title, q)),
+        el('div', { class: 'thread__sub' }, [
+          el('span', { class: 'thread__last' }, highlight([hit.date, hit.time].filter(Boolean).join(' · '), q)),
+          returnNote(),
+        ]),
+      ]));
+      results.append(section(`安排 ${schedules.length}`, [el('div', { class: 'threads' }, rows)]));
+    }
     if (entries.length) {
       const list = el('div', { class: 'threads' });
       for (const e of entries) {

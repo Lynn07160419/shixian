@@ -138,26 +138,42 @@ export function updateSnapshot(change) {
       const previous = Object.fromEntries(TABLES.map((name) => [name, data[name]]));
       const result = change(data);
       if (result?.then) throw new Error('事务中的修改必须同步完成');
-      for (const name of TABLES) {
-        const store = t.objectStore(name);
-        const key = (row) => Array.isArray(store.keyPath)
-          ? store.keyPath.map((part) => row[part]) : row[store.keyPath];
-        const old = new Map(previous[name].map((row) => [JSON.stringify(key(row)), row]));
-        for (const row of data[name]) {
-          const id = JSON.stringify(key(row));
-          if (old.get(id) !== row) store.put(row);
-          old.delete(id);
-        }
-        for (const row of old.values()) store.delete(key(row));
+      // 部分 WebKit 窗口拒绝存 Blob。若附件前后还排了其他写入，
+      // 失败后事务可能一直不结束。先写附件，成功后再在同一事务内写其余表。
+      const originalFiles = new Set(previous.attachments);
+      const files = data.attachments.filter(row => !originalFiles.has(row) && row.blob);
+      const finish = () => {
+        try {
+          for (const name of TABLES) writeRows(t.objectStore(name), previous[name], data[name]);
+          // 修订号只比较是否相同，getRandomValues 在 HTTP 页面也可用。
+          const revision = crypto.getRandomValues(new Uint8Array(16));
+          data.revision = Array.from(revision, (byte) => byte.toString(16).padStart(2, '0')).join('');
+          t.objectStore('meta').put({ key: 'revision', value: data.revision });
+          t.objectStore('meta').put({ key: 'sequences', value: data.sequences });
+          done({ data, result });
+        } catch (error) { fail(error); }
+      };
+      if (!files.length) return finish();
+      let pending = files.length;
+      for (const row of files) {
+        const request = t.objectStore('attachments').put(row);
+        request.onsuccess = () => { if (--pending === 0) finish(); };
       }
-      // 修订号只比较是否相同，getRandomValues 在 HTTP 页面也可用。
-      const revision = crypto.getRandomValues(new Uint8Array(16));
-      data.revision = Array.from(revision, (byte) => byte.toString(16).padStart(2, '0')).join('');
-      t.objectStore('meta').put({ key: 'revision', value: data.revision });
-      t.objectStore('meta').put({ key: 'sequences', value: data.sequences });
-      done({ data, result });
     }, fail);
   });
+}
+
+function writeRows(store, before, after) {
+  const key = row => Array.isArray(store.keyPath)
+    ? store.keyPath.map(part => row[part]) : row[store.keyPath];
+  const old = new Map(before.map(row => [JSON.stringify(key(row)), row]));
+  for (const row of after) {
+    const id = JSON.stringify(key(row));
+    const fileWritten = store.name === 'attachments' && row.blob;
+    if (old.get(id) !== row && !fileWritten) store.put(row);
+    old.delete(id);
+  }
+  for (const row of old.values()) store.delete(key(row));
 }
 
 function request(name, mode, work) {

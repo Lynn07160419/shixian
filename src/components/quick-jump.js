@@ -2,10 +2,10 @@
  * 搜索与跳转：在任何页面按 ⌘K / Ctrl+K 或「/」打开，输入几个字直达事项、子事线或页面。
  * 同时同几件事并行推进时，最大的成本是「切换」：这里把切换压到一次按键 + 几个字。
  */
-import { el, icon } from '../dom.js';
+import { el, icon, glyph } from '../dom.js';
 import { sheet } from '../ui.js';
 import * as repo from '../repo.js';
-import { go } from '../router.js';
+import { go, todoPath, schedulePath } from '../router.js';
 import { sharedMode } from '../sync.js';
 import { STATUS_LABEL } from './work-status.js';
 import { dueLabel, dueTone } from '../format.js';
@@ -71,6 +71,7 @@ function pages() {
   const today = repo.todayYmd();
   return [
     { label: '首页', hint: '手头的事', path: '/', words: '首页 手头的事 主页' },
+    { label: '待办清单', hint: '按截止日查看所有待办', path: '/tasks', words: '待办 待办清单 到期 逾期' },
     { label: '收件箱', hint: '还没归类的记录', path: '/inbox', words: '收件箱 未归类' },
     { label: '安排表', hint: '今天的全天安排', path: `/schedules?date=${today}`, words: '安排表 今天 日程 计划' },
     sharedMode ? { label: '课表', hint: '课程和有事时间', path: `/timetable?date=${today}`, words: '课表 课程 上课' } : null,
@@ -100,7 +101,7 @@ export function openQuickJump() {
   const listId = `jump-list-${++listNumber}`;
   const input = el('input', {
     class: 'field jump__input', type: 'text', autocomplete: 'off', enterkeyhint: 'go',
-    placeholder: '输入事项、子事线、相关人或页面的名字',
+    placeholder: '搜事项、待办、安排、相关人或页面',
     role: 'combobox', 'aria-expanded': 'true', 'aria-controls': listId, 'aria-autocomplete': 'list', 'aria-label': '搜索与跳转',
   });
   const list = el('div', { class: 'jump__list', id: listId, role: 'listbox', 'aria-label': '跳转目标' });
@@ -177,9 +178,23 @@ export function openQuickJump() {
     } else {
       const lower = query.toLowerCase();
       const matched = rank(rows, query).slice(0, MATCH_LIMIT);
+      const tasks = repo.listTodos({ keyword: query, includeArchived: true }).slice(0, 6);
+      const plans = repo.searchSchedules(query, 5);
       const pageHits = pages().filter((page) => page.words.toLowerCase().includes(lower) || page.label.toLowerCase().includes(lower));
       nodes = [
         ...group('事项', matched.map((row) => threadOption(row, query))),
+        ...group('待办', tasks.map(todo => option({
+          id: `todo${todo.id}`, onPick: () => go(todoPath(todo)),
+          children: [glyph('tasks'), el('span', { class: 'jump__name' }, [
+            el('span', { class: 'jump__title' }, highlight(todo.title, query)),
+          ]), el('span', { class: 'jump__meta', text: todo.done ? '已完成' : repo.getThread(todo.thread_id)?.title || '随手待办' })],
+        }))),
+        ...group('安排', plans.map(hit => option({
+          id: `plan${hit.id}-${hit.index}`, onPick: () => go(schedulePath(hit)),
+          children: [glyph('calendar'), el('span', { class: 'jump__name' }, [
+            el('span', { class: 'jump__title' }, highlight(hit.title, query)),
+          ]), el('span', { class: 'jump__meta', text: [hit.date, hit.time].filter(Boolean).join(' ') })],
+        }))),
         ...group('页面', pageHits.map((page) => pageOption(page, query))),
         ...group('记录', [option({
           id: 'search',
@@ -192,7 +207,7 @@ export function openQuickJump() {
       ];
     }
     list.replaceChildren(...nodes);
-    empty.textContent = query && options.length === 1 ? '没有名字相符的事项，按 Enter 在全部记录里搜索。' : '';
+    empty.textContent = query && options.length === 1 ? '按 Enter 搜索进展和附件。' : '';
     setActive(0, true);
   }
 
@@ -234,8 +249,10 @@ export function openShortcutHelp() {
   ]);
   const dialog = sheet({ title: '快捷键', description: '在电脑上用键盘，几件事之间来回切换会快很多。正在输入文字时，单字母快捷键不会生效。' });
   dialog.body.append(el('div', { class: 'keys' }, [
-    row([`${modKey}K`, '/'], '搜索与跳转：直达任何事项、子事线或页面'),
-    row(['N'], '把光标放进「写下要记的内容」'),
+    row([`${modKey}K`, '/'], '搜索事项、待办、安排或页面'),
+    row(['N'], '开始写进展或待办'),
+    row(['T'], '打开待办清单'),
+    row(['D'], '打开今天的安排'),
     row([`${modKey}Enter`], '写完后保存：首页跳到「存为进展 / 存为待办」，详情页直接保存'),
     row(['Esc'], '关闭弹出的窗口'),
     row(['?'], '打开这张表'),
@@ -271,6 +288,9 @@ export function installShortcuts() {
     if (event.key === '/') {
       event.preventDefault();
       openQuickJump();
+    } else if (!event.repeat && ['t', 'd'].includes(event.key.toLowerCase())) {
+      event.preventDefault();
+      go(event.key.toLowerCase() === 't' ? '/tasks' : '/schedules');
     } else if (event.key === 'n' || event.key === 'N') {
       const box = document.querySelector('#app .compose textarea');
       if (box && !box.disabled) {

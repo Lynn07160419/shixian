@@ -1,6 +1,6 @@
 /** 顶部栏。 */
 
-import { el, icon } from '../dom.js';
+import { el, glyph, icon } from '../dom.js';
 import { followLink, back as goBack } from '../router.js';
 import * as repo from '../repo.js';
 import { sharedMode } from '../sync.js';
@@ -20,7 +20,8 @@ export function topbar({ title = '事线', back = false, backFallback = null, ac
     ]));
   } else {
     bar.appendChild(el('div', { class: 'grow' }, [
-      el('div', { class: 'row', style: { alignItems: 'baseline', gap: '8px' } }, [
+      el('div', { class: 'brand row' }, [
+        el('img', { src: new URL('../../assets/icon.svg', import.meta.url).href, width: 32, height: 32, alt: '' }),
         el('span', { class: 'topbar__brand', text: title }),
         subtitle ? el('span', { class: 'topbar__sub', text: subtitle }) : null,
       ]),
@@ -32,10 +33,11 @@ export function topbar({ title = '事线', back = false, backFallback = null, ac
 }
 
 export function homeNav() {
+  const marks = { '/inbox': 'inbox', '/search': 'search', '/assistant': 'sparkle', '/settings': 'gear' };
   const link = (label, path, extra = null) => el('a', {
     class: 'home-nav__link', href: `#${path}`, dataset: { navKey: `home:${path}` },
     onClick: (event) => followLink(event, path),
-  }, [label, extra]);
+  }, [glyph(marks[path]), el('span', { text: label }), extra]);
   const badge = el('span', { class: 'home-nav__count', 'aria-hidden': 'true' });
   const inbox = link('收件箱', '/inbox', badge);
   const node = el('nav', { class: 'home-nav', 'aria-label': '首页导航' }, [

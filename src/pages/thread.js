@@ -1,6 +1,6 @@
 /** 事线详情：状态、截止、待办、进展时间线。 */
 
-import { el, isComposing } from '../dom.js';
+import { el, glyph, isComposing } from '../dom.js';
 import { go, queryId, replaceRouteQuery, attentionPath } from '../router.js';
 import { toast, confirmDialog, sheet, nextGeneration, focusItem } from '../ui.js';
 import { dueLabel, dueTone, relative, ymd, daysBetween } from '../format.js';
@@ -8,7 +8,9 @@ import * as repo from '../repo.js';
 import { threadComposer } from '../components/composer.js';
 import { choiceMenu, closeChoiceMenu } from '../components/choice-menu.js';
 import { renderTimeline } from '../components/timeline.js';
-import { renderTodos, todoProgress } from '../components/todo-list.js';
+import { sharedMode } from '../sync.js';
+import { askAssistant } from '../components/ask.js';
+import { addTodoDialog, renderTodos, todoProgress } from '../components/todo-list.js';
 import { createBranch } from '../components/branch-list.js';
 import { confirmThreadDeletion } from '../components/thread-delete.js';
 import { renderWorkMap, taskMeter, statusMark } from '../components/work-map.js';
@@ -55,6 +57,7 @@ export async function render({ params, query = new URLSearchParams() }) {
   const editor = el('section', { class: 'detail-editor', id: 'detail-editor', 'aria-label': '编辑事项' });
   const content = el('div');
   const view = params[1] || 'overview';
+  const expanded = new Set();
   let recordFilter = query.get('filter') || 'all';
   let locatedTodo = queryId(query, 'todo');
 
@@ -69,8 +72,14 @@ export async function render({ params, query = new URLSearchParams() }) {
     'aria-controls': editor.id, 'aria-expanded': 'false',
     onClick: toggleEditing,
   });
+  const ask = el('button', {
+    class: 'btn btn--sm ask-thread', onClick: () => {
+      const title = repo.getThread(id)?.title;
+      askAssistant(`请从「${title}」（事项编号 ${id}）及其子事线的记录里，梳理最近进展、待办和正在等的回复。标出下一步建议，附上对应的事线链接。这次只分析，保留原记录。`);
+    },
+  }, [glyph('sparkle'), '问助手']);
   const bar = topbar({
-    back: true, title: '', actions: [editButton],
+    back: true, title: '', actions: sharedMode ? [ask, editButton] : [editButton],
     backFallback: () => {
       const parent = repo.parentOf(id);
       return parent ? `/thread/${parent.id}` : '/';
@@ -171,6 +180,7 @@ export async function render({ params, query = new URLSearchParams() }) {
     const collect = nextGeneration();
 
     page.dataset.editing = String(editing);
+    ask.hidden = editing;
     editButton.textContent = editing ? '完成编辑' : '编辑事项';
     editButton.setAttribute('aria-expanded', String(editing));
     editor.hidden = !editing;
@@ -188,7 +198,12 @@ export async function render({ params, query = new URLSearchParams() }) {
       if (coordination) content.appendChild(coordination);
     } else if (t.open_todos + t.done_todos) {
       content.appendChild(el('div', { class: 'leaf-overview' }, [todoBlock(t), latestBlock(t)]));
-    } else content.appendChild(latestBlock(t));
+    } else {
+      if (t.status !== 'done') content.append(el('button', {
+        class: 'text-link first-todo', 'aria-haspopup': 'dialog', onClick: () => addTodoDialog(t, paint),
+      }, [glyph('plus'), '添加第一项待办']));
+      content.appendChild(latestBlock(t));
+    }
     for (const group of body.querySelectorAll('[data-completed-thread]')) group.open = openCompleted.has(group.dataset.completedThread);
     collect();
     if (changedTodo) {
@@ -216,7 +231,7 @@ export async function render({ params, query = new URLSearchParams() }) {
           action: '撤销', duration: 6500, onAction: async () => {
             try {
               await repo.updateTodo(changedTodo, { done: false });
-              if (!page.isConnected) return;
+              if (!page.isConnected) { document.dispatchEvent(new Event('shixian:records-saved')); return; }
               if (completingTarget) {
                 locatedTodo = changedTodo;
                 replaceRouteQuery({ todo: locatedTodo });
@@ -289,7 +304,7 @@ export async function render({ params, query = new URLSearchParams() }) {
         el('h2', { class: 'section__title', text: '子事线' }),
         el('span', { class: 'section__count', text: `${t.children.length} 路` }),
       ]),
-      renderWorkMap(t, { editing, revealTodoId, onChange: paint }),
+      renderWorkMap(t, { editing, revealTodoId, expanded, onChange: paint }),
     ]);
   }
 
