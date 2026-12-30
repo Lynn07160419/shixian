@@ -136,7 +136,7 @@ function todoForm({ title, content, dueDate, ownerId, onSave, onRemove, onChange
         ownerId = ids[0] || null;
         label.textContent = ownerLabel(ownerId);
       },
-    }, [glyph('folder'), '归属', label, glyph('down')]);
+    }, [glyph('folder'), '归属', label]);
     dialog.body.append(choose);
   }
   dialog.body.append(el('label', { class: 'input-block' }, ['截止日（可选）', date]), quickDates(date),

@@ -91,10 +91,10 @@ function addFromAnswer(text) {
   const lines = [...text.querySelectorAll('p, li')].map(row => row.textContent.trim()).filter(Boolean);
   const create = content => newTodoDialog(() => document.dispatchEvent(new Event('shixian:records-saved')), null, { content });
   if (lines.length < 2) return create(lines[0] || text.textContent);
-  const dialog = sheet({ title: '把哪一句记成待办？', description: '选好后可以改内容、截止日和归属。' });
+  const dialog = sheet({ title: '把哪一句记成待办？' });
   for (const value of lines) dialog.body.append(el('button', { class: 'chat-choice', onClick: () => {
     dialog.close(); create(value);
-  } }, [el('span', { text: value }), glyph('arrow')]));
+  } }, [el('span', { text: value })]));
 }
 
 async function copyAnswer(node) {
@@ -109,11 +109,12 @@ async function copyAnswer(node) {
 }
 
 export function answerTools(text, prepare) {
-  const copy = el('button', { text: '复制回复', onClick: () => copyAnswer(text) });
-  const asTodo = el('button', { text: '记成待办', 'aria-haspopup': 'dialog', onClick: () => addFromAnswer(text) });
+  const copy = el('button', { title: '复制回复', 'aria-label': '复制回复', onClick: () => copyAnswer(text) }, [glyph('copy')]);
+  const asTodo = el('button', { title: '记成待办', 'aria-label': '记成待办', 'aria-haspopup': 'dialog', onClick: () => addFromAnswer(text) },
+    [glyph('plus'), el('span', { class: 'visually-hidden', text: '记成待办' })]);
   const ids = new Set([...text.querySelectorAll('[data-linked-todo]')].map(a => a.dataset.linkedTodo));
   const tasks = [...ids].map(id => repo.getTodo(id)).filter(todo => todo && !todo.done && repo.getThread(todo.thread_id)?.status !== 'done');
   const schedule = tasks.length ? el('button', { class: 'answer-plan', text: tasks.length > 1 ? '给这几项排时间' : '排时间',
-    onClick: () => prepare(scheduleQuestion(tasks)) }) : null;
+    onClick: () => prepare(scheduleQuestion(tasks), '', { todos: tasks.map(row => row.id) }) }) : null;
   return el('div', { class: 'answer-tools' }, [copy, asTodo, schedule]);
 }

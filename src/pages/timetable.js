@@ -38,12 +38,9 @@ export async function render({ query = new URLSearchParams() } = {}) {
       if (!result.connected) {
         body.append(el('p', { class: 'muted', text: '请在正式站查看已关联的自习课表。' }));
       } else if (!result.events.length) {
-        body.append(el('p', { class: 'overview-empty', text: '这天没有课程或已录入的有事时间。' }));
+        body.append(el('p', { class: 'overview-empty', text: '当天课表为空。' }));
       } else {
-        const freed = result.events.some(event => event.cancelled);
-        body.append(el('p', { class: 'small muted', text: freed
-          ? '这些时段已占用，安排其他任务时会避开；标了停课的那一次不占用，可以安排别的事。'
-          : '这些时段已占用，安排其他任务时会避开。' }), busyTimes(result.events));
+        body.append(busyTimes(result.events));
       }
     } catch (error) {
       if (signal.aborted || current !== ticket) return;

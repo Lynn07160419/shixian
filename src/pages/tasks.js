@@ -29,7 +29,7 @@ export function render({ query = new URLSearchParams() } = {}) {
   const body = el('div');
   const summary = el('p', { class: 'overview-hero__sub', role: 'status' });
   const search = el('input', {
-    type: 'search', class: 'task-search', value: query.get('q') || '', placeholder: '筛选待办或所属事项',
+    type: 'search', class: 'task-search', value: query.get('q') || '', placeholder: '筛选待办或事项',
     'aria-label': '筛选待办或所属事项', dataset: { navKey: 'tasks:search' },
     onInput: e => { if (!e.isComposing) paint(true); },
     onCompositionend: () => paint(true),
@@ -38,10 +38,10 @@ export function render({ query = new URLSearchParams() } = {}) {
     el('button', { class: 'view-tab', text: label, value: key, dataset: { navKey: `tasks:${key}` },
       onClick: () => { filter = key; paint(true); } })));
   const add = el('button', { class: 'btn action', 'aria-haspopup': 'dialog',
-    onClick: () => newTodoDialog(changed, filter === 'today' ? ymd() : null) }, [glyph('plus'), '添加待办']);
+    onClick: () => newTodoDialog(changed, filter === 'today' ? ymd() : null) }, ['添加待办']);
   let shown = [];
   const plan = el('button', { class: 'text-link task-plan-filter', text: '帮我排时间',
-    onClick: () => askAssistant(scheduleQuestion(shown)) });
+    onClick: () => askAssistant(scheduleQuestion(shown), { source: { todos: shown.map(row => row.id) } }) });
   const batch = el('button', { class: 'btn btn--sm', text: '批量改期', 'aria-haspopup': 'dialog',
     onClick: () => rescheduleTasks(shown, () => {
       if (page.isConnected) paint();
@@ -81,6 +81,7 @@ export function render({ query = new URLSearchParams() } = {}) {
     plan.title = `让助手给筛选出的 ${count} 项待办排时间`;
     batch.hidden = filter === 'done' || count < 2;
     const overdue = groups.overdue.length;
+    summary.hidden = !needle;
     summary.textContent = `${needle ? '找到 ' : ''}${count} 项${overdue && views[filter][1].includes('overdue') ? `，${overdue} 项已逾期` : ''}`;
     body.replaceChildren();
     for (const key of views[filter][1]) {
@@ -112,7 +113,7 @@ export function render({ query = new URLSearchParams() } = {}) {
     checkbox.dataset.navKey = `tasks:check:${todo.id}`;
     const origin = ownerLabel(todo.thread_id);
     const path = todoPath(todo);
-    const when = todo.done ? (todo.done_at ? `${momentLabel(todo.done_at)} 完成` : '已完成') : dueLabel(todo.due_date);
+    const when = todo.done ? (todo.done_at ? `${momentLabel(todo.done_at)} 完成` : '已完成') : todo.due_date === ymd() ? '' : dueLabel(todo.due_date);
     const plan = slot ? el('a', {
       class: 'task-plan', text: slot.date === ymd() ? '今天已排' : `${shortDate(slot.date)} 已排`, href: '#' + schedulePath(slot),
       title: `${slot.date} ${slot.time}`, dataset: { navKey: `tasks:day:${todo.id}` }, onClick: e => followLink(e, schedulePath(slot)),
@@ -123,7 +124,7 @@ export function render({ query = new URLSearchParams() } = {}) {
         else document.dispatchEvent(new Event('shixian:records-saved'));
         toast(`已排到 ${shortDate(day)}`, { action: '查看安排', onAction: () => go(schedulePath({ date: day, index })) });
       } }),
-    }, [glyph('calendar'), '排时间']);
+    }, ['排时间']);
     return el('article', { class: 'task-row todo', dataset: { todoId: todo.id, done: String(todo.done) } }, [
       checkbox,
       el('div', { class: 'task-copy' }, [

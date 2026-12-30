@@ -17,7 +17,7 @@ export function choiceMenu({ label, choices = [], value, onSelect, controlled = 
     class: 'choice-menu__button', type: 'button',
     'aria-haspopup': 'menu', 'aria-controls': menu.id, 'aria-expanded': 'false',
     onClick: () => menu.hidden ? open() : close(true),
-  }, [menuLabel, menuIcon(icon.down)]);
+  }, [menuLabel]);
   const node = el('div', { class: 'choice-menu', onKeydown: handleKey }, [trigger, menu]);
   let options = [];
   let selected = null;
@@ -69,6 +69,12 @@ export function choiceMenu({ label, choices = [], value, onSelect, controlled = 
     const viewportBottom = viewportTop + (window.visualViewport?.height ?? window.innerHeight);
     const topbar = node.closest('.overview-page')?.querySelector('.topbar');
     const visibleTop = Math.max(viewportTop, topbar?.getBoundingClientRect().bottom ?? 0);
+    menu.style.removeProperty('translate');
+    const viewportLeft = window.visualViewport?.offsetLeft ?? 0;
+    const viewportRight = viewportLeft + (window.visualViewport?.width ?? document.documentElement.clientWidth);
+    const bounds = menu.getBoundingClientRect();
+    const shift = Math.max(viewportLeft + 8 - bounds.left, Math.min(0, viewportRight - 8 - bounds.right));
+    if (shift) menu.style.translate = `${shift}px`;
     const anchor = node.getBoundingClientRect();
     const below = viewportBottom - anchor.bottom - 8;
     const above = anchor.top - visibleTop - 8;

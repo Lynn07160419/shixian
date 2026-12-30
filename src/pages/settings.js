@@ -37,14 +37,14 @@ export async function render() {
         class: 'small muted',
         style: { lineHeight: '1.85', paddingTop: '12px', maxWidth: '36em' },
         text: sharedMode
-          ? `手机和电脑登录同一账号后会看到同一份记录。记录保存在你的服务器上，目前有 ${s.attachments} 个附件，占 ${readableSize(s.attachmentBytes)}。`
-          : `这个版本的数据存在当前浏览器的本地数据库里（IndexedDB），不经过任何服务器。现在有 ${s.attachments} 个附件，占 ${readableSize(s.attachmentBytes)}；数据按当前网址保存，换浏览器、网址或端口都会进入另一份数据。`,
+          ? `服务器同步，${s.attachments} 个附件，占 ${readableSize(s.attachmentBytes)}。`
+          : `仅保存在当前浏览器和网址，${s.attachments} 个附件，占 ${readableSize(s.attachmentBytes)}。`,
       }),
-      el('p', {
+      !sharedMode ? el('p', {
         class: 'tiny faint',
         style: { lineHeight: '1.8', marginTop: '10px', maxWidth: '36em' },
-        text: sharedMode ? '可随时导出一份备份。' : '清除浏览器数据会删除这里的记录，请先导出备份。',
-      }),
+        text: '清除浏览器数据会删除本地记录，请先备份。',
+      }) : null,
       s.missingAttachments ? el('p', {
         class: 'tiny faint',
         style: { lineHeight: '1.8', marginTop: '10px', maxWidth: '36em' },
@@ -61,18 +61,8 @@ export async function render() {
 }
 
 function statStrip(s) {
-  const item = (label, value) => el('div', { style: { flex: '1 1 0', minWidth: '0' } }, [
-    el('div', {
-      style: { fontFamily: 'var(--font-record)', fontSize: '21px', lineHeight: '1.3' },
-      text: String(value),
-    }),
-    el('div', { class: 'tiny faint', text: label }),
-  ]);
-
-  return el('div', {
-    class: 'row',
-    style: { gap: '0', paddingTop: '18px', borderBottom: '1px solid var(--line)', paddingBottom: '16px' },
-  }, [
+  const item = (label, value) => el('span', { text: `${label} ${value}` });
+  return el('div', { class: 'row wrap', style: { gap: '6px 22px', paddingTop: '18px' } }, [
     item('在办', s.active),
     item('记录', s.entries),
     item('收件箱', s.inbox),
@@ -90,10 +80,10 @@ function section(title, children) {
 function row(title, desc, actionText, onClick, danger = false) {
   return el('div', {
     class: 'row',
-    style: { padding: '12px 0', borderBottom: '1px solid var(--line)', gap: '14px' },
+    style: { padding: '12px 0', gap: '14px' },
   }, [
     el('div', { class: 'grow' }, [
-      el('div', { style: { fontSize: '16px' }, text: title }),
+      el('div', { text: title }),
       el('div', { class: 'tiny faint', style: { lineHeight: '1.6', marginTop: '1px' }, text: desc }),
     ]),
     el('button', {

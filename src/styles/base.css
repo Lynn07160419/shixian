@@ -1,40 +1,29 @@
-/* 纸面、墨绿和宋体标题在事线的所有视图中共用。 */
+/* 页面使用同一字号，信息层次由位置、字重和颜色区分。 */
 :root {
   --paper: #f8faf9;
   --surface: #fff;
   --surface-2: #f2f6f4;
   --surface-3: #e9efec;
-
   --ink: #182e28;
   --ink-2: #4a6159;
   --ink-3: #60726d;
-
   --line: #dfe7e3;
   --line-strong: #c1d0ca;
-
   --accent: #126951;
   --accent-ink: #105541;
   --accent-soft: #def0e8;
-
   --wait: #94580d;
   --wait-soft: #fff1d5;
   --danger: #b1372c;
   --danger-soft: #fbebe8;
-
   --r-sm: 7px;
   --r: 12px;
   --r-lg: 16px;
   --content-width: 760px;
   --shadow: 0 10px 38px rgba(18,58,45,.12);
-
-  /* 事线的「线」：贯穿分支与记录的竖线，以及线上的节点 */
-  --thread: #b7d3c7;
-  --thread-node: 11px;
-
   --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
           "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-  --font-record: "Songti SC", "Source Han Serif SC", "Noto Serif CJK SC",
-                 "SimSun", Georgia, serif;
+  --font-record: var(--font);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -46,18 +35,19 @@ body {
   background: var(--paper);
   color: var(--ink);
   font-family: var(--font);
-  font-size: 16px;
+  font-size: 1rem;
   line-height: 1.7;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
 h1, h2, h3, h4, p, figure { margin: 0; }
-h1, h2, h3, h4 { font-weight: 400; }
+h1, h2, h3, h4, small, kbd { font-size: inherit; }
+h1, h2, h3, h4 { font-weight: 550; }
 ul, ol { margin: 0; padding: 0; list-style: none; }
 
 button, input, textarea, select { font: inherit; color: inherit; }
-button, a[href], summary, select { font-weight: 600; }
+button, a[href], summary, select { font-weight: 500; }
 button:disabled, select:disabled { font-weight: 400; }
 
 button {
@@ -127,14 +117,10 @@ a { color: inherit; text-decoration: none; }
   background: color-mix(in srgb, var(--paper) 90%, transparent);
   backdrop-filter: saturate(160%) blur(14px);
   -webkit-backdrop-filter: saturate(160%) blur(14px);
-  border-bottom: 1px solid var(--line);
-  transition: border-color .2s ease;
 }
-.topbar.is-stuck { border-bottom-color: var(--line); }
 
 .topbar__brand {
   font-family: var(--font-record);
-  font-size: 23px;
   font-weight: 600;
   letter-spacing: .06em;
   color: var(--ink);
@@ -148,7 +134,6 @@ a { color: inherit; text-decoration: none; }
   text-overflow: ellipsis;
 }
 .topbar__sub {
-  font-size: 13px;
   color: var(--ink-3);
   letter-spacing: .08em;
   white-space: nowrap;
@@ -158,14 +143,10 @@ a { color: inherit; text-decoration: none; }
 /* ── 字 ─────────────────────────────────────────────────── */
 .muted { color: var(--ink-2); }
 .faint { color: var(--ink-3); }
-.tiny { font-size: 13px; }
-.small { font-size: 14px; }
 .num { font-variant-numeric: tabular-nums; }
 
-/* 页内大标题：宋体，带记录感 */
 .record-title {
   font-family: var(--font-record);
-  font-size: 31px;
   font-weight: 600;
   line-height: 1.35;
   letter-spacing: .02em;
@@ -179,24 +160,20 @@ a { color: inherit; text-decoration: none; }
   align-items: baseline;
   gap: 8px;
   padding-bottom: 9px;
-  border-bottom: 1px solid var(--line);
   margin-bottom: 0;
 }
 .section__title {
   font-family: var(--font-record);
-  font-size: 18px;
   font-weight: 600;
   color: var(--ink);
   letter-spacing: .04em;
 }
 .section__count {
-  font-size: 13px;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
 .section__more {
   margin-left: auto;
-  font-size: 13px;
   color: var(--ink-3);
 }
 .section__more:hover { color: var(--ink); }
@@ -234,6 +211,11 @@ button:disabled:hover { filter: none; }
 .glyph svg { width: 100%; height: 100%; }
 :where(.text-link) .glyph { margin-inline-end: 5px; }
 .brand { gap: 10px; }
-.brand .topbar__sub { margin-left: 5px; font-size: 14px; letter-spacing: 0; }
+.brand .topbar__sub { margin-left: 5px; letter-spacing: 0; }
 body :is(input, textarea, select) { min-width: 0; accent-color: var(--accent); }
 button, a { touch-action: manipulation; }
+
+@media (max-width: 639px) {
+  body { font-size: .9375rem; }
+  input, textarea, select { font-size: 1rem; }
+}

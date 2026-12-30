@@ -13,7 +13,6 @@ export function statusMark(thread) {
   return el('span', {
     class: 'work-status', dataset: { status: thread.status },
   }, [
-    el('span', { class: 'work-status__dot', 'aria-hidden': 'true' }),
     el('span', { text: STATUS_LABEL[thread.status] }),
   ]);
 }
@@ -22,20 +21,14 @@ export function statusMark(thread) {
 export function taskMeter(thread) {
   const done = thread.done_todos || 0;
   const total = done + (thread.open_todos || 0);
-  const meter = el('div', { class: 'task-meter', dataset: { total: String(total), done: String(done) } }, [
-    // 「完成」两个字在手机上省掉，读作「待办 1 / 11」，一行就能放下。
-    el('span', { class: 'task-meter__label' }, total
-      ? ['待办', el('span', { class: 'task-meter__word', text: '完成' }), ` ${done} / ${total}`]
-      : ['还没列待办']),
-  ]);
-  meter.style.setProperty('--done-ratio', total ? String(done / total) : '0');
-  if (total) meter.appendChild(el('div', {
-    class: 'task-meter__track', role: 'progressbar',
-    'aria-label': `${thread.title}的待办完成情况`,
+  return el('div', { class: 'task-meter', hidden: !total,
+    dataset: { total: String(total), done: String(done) },
+    title: `${total} 项待办，已完成 ${done} 项`,
+    role: 'progressbar', 'aria-label': `${thread.title}的待办完成情况`,
     'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(done),
     'aria-valuetext': `${total} 项待办，已完成 ${done} 项`,
-  }, [el('span', { style: { width: `${done / total * 100}%` } })]));
-  return meter;
+    text: `${done}/${total}`,
+  });
 }
 
 export function renderWorkMap(thread, { editing = false, revealTodoId = null, expanded = new Set(), onChange } = {}) {
@@ -67,7 +60,7 @@ function workLane(thread, { editing, revealTodoId, expanded, onChange }) {
     el('h3', { class: 'work-lane__title' }, [el('a', {
       class: 'work-lane__link', href: `#${path}`, dataset: { navKey: `branch:${thread.id}` },
       onClick: (event) => followLink(event, path),
-    }, [thread.title, el('span', { class: 'work-lane__arrow', text: '›', 'aria-hidden': 'true' })])]),
+    }, [thread.title])]),
     editing ? null : laneMeta(thread),
   ]);
   lane.appendChild(heading);

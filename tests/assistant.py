@@ -124,6 +124,34 @@ class AssistantTests(unittest.TestCase):
         self.assertIsNone(today_gaps(now, None, plan))
         self.assertIsNone(today_gaps(now, calendar, {"items": [{"time": "傍晚"}]}))
 
+    def test_selected_records_are_available_before_context_is_trimmed(self):
+        snapshot = {
+            'threads': [{'id': 1, 'title': '样例事项', 'status': 'active'},
+                        {'id': 2, 'title': '样例分支', 'status': 'active', 'parent_id': 1}],
+            'todos': [{'id': i, 'title': '同名待办', 'done': False} for i in range(1, 302)],
+            'entries': [{'id': i, 'content': str(i), 'occurred_at': '2030-02-06T01:00:00Z'} for i in range(1, 30)],
+            'links': [{'entry_id': 1, 'thread_id': 2}], 'attachments': [],
+        }
+        result = workspace(snapshot, source={'thread': 1})
+        self.assertEqual(result['selected_thread_id'], 1)
+        self.assertEqual(result['recent_entries'][0]['id'], 1)
+        result = workspace(snapshot, source={'todos': [301, 400, True]})
+        self.assertEqual(result['selected_todo_ids'], [301])
+        self.assertEqual(result['open_todos'][0]['id'], 301)
+
+    def test_simple_gap_query_skips_model_and_excludes_short_intervals(self):
+        self.assistant.opener = Responses([])
+        snapshot = {key: [] for key in ("threads", "entries", "links", "todos", "attachments")}
+        calendar = {"connected": True, "start": "2030-02-06", "end": "2030-02-06", "events": [
+            {"date": "2030-02-06", "start_time": "13:00", "end_time": "15:00"},
+            {"date": "2030-02-06", "start_time": "15:40", "end_time": "20:30"}]}
+        with patch('server.assistant_service.datetime') as clock:
+            clock.now.return_value = datetime.fromisoformat('2030-02-06T12:05:00+08:00')
+            result = list(self.assistant.stream([{'role': 'user', 'content': '今天还有哪些连续 45 分钟的空档？'}],
+                                                snapshot, 10, study_calendar=calendar))
+        self.assertEqual(result[-1]['message']['content'], '12:05–13:00（55 分钟）\n20:30–24:00（210 分钟）')
+        self.assertEqual(self.assistant.opener.requests, [])
+
     def test_shortcut_does_not_reuse_a_previous_answer_and_cannot_invoke_tools(self):
         self.assistant.opener = Provider(stream([
             {"choices": [{"delta": {"content": "暂无待办。"}, "finish_reason": "stop"}]},

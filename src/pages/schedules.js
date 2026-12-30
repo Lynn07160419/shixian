@@ -34,8 +34,8 @@ export function render({ query = new URLSearchParams() } = {}) {
     picker.node,
     el('div', { class: 'day-actions' }, [
       currentDay, el('label', { class: 'jump-date', title: '跳到指定日期' }, [glyph('calendar'), dateField]),
-      el('button', { class: 'week-switch', 'aria-label': '上一周', onClick: () => select(addDays(date, -7)) }, [glyph('back')]),
-      el('button', { class: 'week-switch', 'aria-label': '下一周', onClick: () => select(addDays(date, 7)) }, [glyph('arrow')]),
+      el('button', { class: 'week-switch', 'aria-label': '上一周', onClick: () => select(addDays(date, -7)) }, ['上周']),
+      el('button', { class: 'week-switch', 'aria-label': '下一周', onClick: () => select(addDays(date, 7)) }, ['下周']),
     ]),
   ]);
   const week = el('div');
@@ -43,13 +43,13 @@ export function render({ query = new URLSearchParams() } = {}) {
     onClick: (event) => followLink(event, `/timetable?date=${date}`) });
   const tasks = el('a', { class: 'btn btn--sm', href: '#/tasks', text: '待办清单', onClick: e => followLink(e, '/tasks') });
   const heading = el('h1');
-  const add = el('button', { class: 'btn action', 'aria-haspopup': 'dialog', onClick: () => edit() }, [glyph('plus'), '添加安排']);
+  const add = el('button', { class: 'btn action', 'aria-haspopup': 'dialog', onClick: () => edit() }, ['添加安排']);
   const arrange = el('button', { class: 'text-link', onClick: () => askAssistant(
-    `${repo.scheduleOn(date) ? '帮我调整' : '帮我拟定'} ${date} 的完整全天安排表，把课程、值班和我的任务合在一张表里，按几点到几点做什么列清楚。`,
-  ) }, [glyph('sparkle'), '和 AI 安排']);
+    `${repo.scheduleOn(date) ? '帮我调整' : '帮我拟定'} ${date} 的安排表。`,
+  ) }, ['和 AI 安排']);
   const busy = el('section', { class: 'schedule-busy', role: 'status', hidden: true });
   const body = el('div');
-  const empty = el('p', { class: 'day-empty muted', text: '还没有安排。可以自己选时间，也可以从待办里挑一项。' });
+  const empty = el('p', { class: 'day-empty muted', text: '当天暂无安排。' });
   const due = el('section', { class: 'day-due' });
   const del = el('button', { class: 'btn btn--sm btn--danger schedule-delete', text: '删除这天的安排', onClick: remove });
   const overlap = el('p', { class: 'small muted schedule-overlap' });

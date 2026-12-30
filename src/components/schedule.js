@@ -54,6 +54,7 @@ export function scheduleTable(schedule, { interactive = false, onChange, onEdit,
     ]));
   }
   return el('table', { class: 'schedule-table' }, [
+    el('colgroup', {}, [el('col', { class: 'schedule-time-column' }), el('col')]),
     el('thead', {}, [el('tr', {}, [el('th', { scope: 'col', text: '时间' }), el('th', { scope: 'col', text: '安排' })])]), body,
   ]);
 }

@@ -48,7 +48,6 @@ function branchRow(branch) {
     meta.text
       ? el('span', { class: 'branch__meta', dataset: { tone: meta.tone }, text: meta.text })
       : null,
-    el('span', { class: 'branch__arrow', text: '›' }),
   ]);
 }
 

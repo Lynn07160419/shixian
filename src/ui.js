@@ -74,7 +74,6 @@ export function sheet({ title = '', description = '', footer = null, onClose = n
   const foot = el('div', { class: 'sheet__foot' });
 
   const panel = el('div', { class: 'sheet', role: 'dialog', tabIndex: -1, 'aria-modal': 'true', 'aria-labelledby': titleId, 'aria-describedby': description ? descriptionId : null }, [
-    el('div', { class: 'sheet__grip', 'aria-hidden': 'true' }),
     el('div', { class: 'sheet__head' }, [
       el('div', { class: 'grow' }, [
         el('div', { class: 'sheet__title', id: titleId, text: title }),

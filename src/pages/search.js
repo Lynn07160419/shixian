@@ -156,7 +156,7 @@ export async function render({ query = new URLSearchParams() } = {}) {
     return el('button', { class: 'thread search-result', dataset: { status: t.status, navKey: `thread:${t.id}` }, onClick: (event) => open(`/thread/${t.id}`, event) }, [
       el('div', { class: 'thread__top' }, [
         el('span', { class: 'thread__title' }, [
-          parentTitle(t) ? el('span', { class: 'thread__parent' }, [...highlight(parentTitle(t), q), el('span', { class: 'thread__sep', text: ' › ' })]) : null,
+          parentTitle(t) ? el('span', { class: 'thread__parent' }, [...highlight(parentTitle(t), q), el('span', { class: 'thread__sep', text: ' / ' })]) : null,
           ...highlight(t.title, q),
         ]),
         t.status === 'done' ? el('span', {class: 'tag', text: '已完结'}) : null,

@@ -703,6 +703,22 @@ async function run() {
     equal(repo.inboxEntries()[0].content, '还没写完的消息');
     equal(document.querySelector('.home-nav a[href="#/inbox"]').getAttribute('aria-label'), '收件箱，1 条待归类');
   });
+  await test('首页输入框失焦后，点中下方事项前不会因为工具栏收起而移位', async () => {
+    await thread('样例项目');
+    mount(await home());
+    const input = document.querySelector('.compose--home textarea');
+    const item = document.querySelector('.project h2 button');
+    const toolbar = document.querySelector('.compose--home .compose__bar');
+    assert(!toolbar.offsetHeight);
+    input.focus({ preventScroll: true });
+    assert(toolbar.offsetHeight > 0);
+    const before = item.getBoundingClientRect().top;
+    item.focus({ preventScroll: true });
+    equal(item.getBoundingClientRect().top, before);
+    document.querySelector('.project').click();
+    assert(!toolbar.offsetHeight);
+  });
+
   await test('首页可把已输入的文字存为独立待办，支持截止日、备份和勾选', async () => {
     mount(await home());
     const input = document.querySelector('.compose--home textarea');
@@ -1503,10 +1519,10 @@ async function run() {
     const input = dialog.body.querySelector('.jump__input');
     const names = () => [...dialog.body.querySelectorAll('.jump__option .jump__name')].map((node) => node.textContent.replace(/\s/g, ''));
     type(input, '道具');
-    equal(names().slice(0, 2), ['中期音乐会›道具与卡片', '道具清点']);
+    equal(names().slice(0, 2), ['中期音乐会/道具与卡片', '道具清点']);
     equal(input.getAttribute('aria-activedescendant'), dialog.body.querySelector('.jump__option.is-active').id);
     type(input, '音乐会');
-    assert(names().includes('中期音乐会›道具与卡片'), '主事项名称应能找到它的子事线');
+    assert(names().includes('中期音乐会/道具与卡片'), '主事项名称应能找到它的子事线');
     type(input, '生活部');
     assert(dialog.body.querySelector('.jump__option.is-active').textContent.includes('相关人 生活部'));
     type(input, '没有这件事');
@@ -1528,12 +1544,12 @@ async function run() {
       mount(await searchPage());
       equal([...document.querySelectorAll('.section__title')].map((node) => node.textContent), ['最近打开', '其他在办的事']);
       const [recent, rest] = document.querySelectorAll('.section');
-      equal([...recent.querySelectorAll('.thread__title')].map((node) => node.textContent.replace(/\s/g, '')), ['中期音乐会›道具与卡片']);
+      equal([...recent.querySelectorAll('.thread__title')].map((node) => node.textContent.replace(/\s/g, '')), ['中期音乐会/道具与卡片']);
       const others = [...rest.querySelectorAll('.thread__title')].map((node) => node.textContent);
       assert(others.includes('整理论文') && others.includes('中期音乐会'), others.join('、'));
       assert(!others.includes('已结束的事'), '已完结的事不应占在办列表');
       type(document.querySelector('input[type="search"]'), '道具');
-      assert([...document.querySelectorAll('.thread__title')].some((node) => node.textContent.replace(/\s/g, '') === '中期音乐会›道具与卡片'));
+      assert([...document.querySelectorAll('.thread__title')].some((node) => node.textContent.replace(/\s/g, '') === '中期音乐会/道具与卡片'));
       equal(other.status, 'active');
     } finally {
       if (saved === null) localStorage.removeItem('shixian:recent-threads'); else localStorage.setItem('shixian:recent-threads', saved);

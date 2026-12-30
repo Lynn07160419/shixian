@@ -1,5 +1,5 @@
 /** 首页日程只看现在和接下来。和安排表共用天、时间段、停课与关联待办的判断。 */
-import { el, glyph } from '../dom.js';
+import { el } from '../dom.js';
 import * as repo from '../repo.js';
 import { followLink, go } from '../router.js';
 import { ymd } from '../format.js';
@@ -17,16 +17,13 @@ export function todayOverview(signal) {
   const now = new Date();
   const date = ymd(now);
   const path = `/schedules?date=${date}`;
-  const stamp = el('div', { class: 'day-stamp' }, [
-    el('strong', { text: now.getDate() }),
-    el('div', {}, [el('span', { text: `${now.getMonth() + 1} 月` }), el('span', { text: `星期${'日一二三四五六'[now.getDay()]}` })]),
-  ]);
+  const stamp = el('div', { class: 'day-stamp', text: `${now.getMonth() + 1} 月 ${now.getDate()} 日　周${'日一二三四五六'[now.getDay()]}` });
   const week = weekdays(date, new Set(repo.listSchedules().filter(row => row.items.length).map(row => row.date)), value => go(`/schedules?date=${value}`));
   const brief = el('div', { class: 'day-brief' });
   const details = link([], path, 'agenda', 'day-list');
   const message = el('p', { class: 'tiny muted', role: 'status' });
-  const schedule = link([glyph('calendar'), '安排表', glyph('arrow')], path, 'schedules', 'home-schedule-link');
-  const taskLink = link([glyph('tasks'), '待办清单', glyph('arrow')], '/tasks', 'tasks', 'home-task-link');
+  const schedule = link(['安排表'], path, 'schedules', 'home-schedule-link');
+  const taskLink = link(['待办清单'], '/tasks', 'tasks', 'home-task-link');
   const node = el('aside', { class: 'day-column', 'aria-label': '今天' }, [
     stamp, week, el('div', { class: 'day-content' }, [
       el('section', { class: 'agenda', 'aria-label': '今天的安排' }, [schedule, message, details]),
@@ -51,7 +48,7 @@ export function todayOverview(signal) {
       ]);
     });
     if (!next.length && !waiting && !failure) {
-      next.push(el('p', { class: 'day-list__empty', text: all.length ? '今天没有后续安排了' : '今天还没有安排' }));
+      next.push(el('p', { class: 'day-list__empty', text: all.length ? '暂无后续安排' : '今天无安排' }));
     }
     details.replaceChildren(...next);
     details.hidden = !next.length;
@@ -68,7 +65,7 @@ export function todayOverview(signal) {
       if (overdue) urgent.append(el('span', { class: 'day-overdue', text: `${overdue} 项逾期` }));
       if (due) urgent.append(el('span', { text: `${due} 项今天到期` }));
       brief.append(urgent);
-    } else brief.append(el('span', { text: count ? `${count} 项未完成` : '暂无待办' }));
+    } else brief.append(el('span', { text: count ? `${count} 项` : '暂无待办' }));
     paintSchedule();
   }
   const refresh = watchCalendar({

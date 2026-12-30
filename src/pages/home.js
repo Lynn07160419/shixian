@@ -2,7 +2,7 @@
 import { el, glyph, icon } from '../dom.js';
 import { go, replaceRouteQuery, attentionPath, queryId } from '../router.js';
 import { toast, focusItem } from '../ui.js';
-import { dueLabel, dueTone, greeting, relative } from '../format.js';
+import { dueLabel, dueTone, relative } from '../format.js';
 import * as repo from '../repo.js';
 import { composerCard } from '../components/composer.js';
 import { choiceMenu, closeChoiceMenu } from '../components/choice-menu.js';
@@ -60,7 +60,6 @@ export function render({ query = new URLSearchParams() } = {}) {
     paintProjects();
   } });
   sort.node.classList.add('home-sort');
-  sort.button.prepend(glyph('sort'));
   const toggleSelect = el('button', {
     class: 'btn btn--sm home-multi', text: '多选', 'aria-expanded': 'false', onClick: () => {
       selecting = !selecting;
@@ -84,23 +83,13 @@ export function render({ query = new URLSearchParams() } = {}) {
   const deleteBtn = el('button', { class: 'btn btn--danger', text: '删除所选', 'aria-haspopup': 'dialog', onClick: deleteSelected });
   const mergeBtn = el('button', { class: 'btn btn--primary', text: '合并事项', 'aria-haspopup': 'dialog', onClick: mergeSelected });
   const batchBar = el('div', { class: 'batch-actions home-batch-actions' }, [count, deleteBtn, mergeBtn, hint]);
-  // 第一次打开、一件事都还没有时：用三句话说清楚怎么用，再给一个开始的按钮。空白页是邀请，不是死胡同。
-  const welcome = el('section', { class: 'home-welcome', 'aria-labelledby': 'home-welcome-title', hidden: true }, [
-    el('h2', { class: 'home-welcome__title', id: 'home-welcome-title', text: '从一件手头的事开始' }),
-    el('ol', { class: 'home-welcome__steps' }, [
-      el('li', { text: '新建一件事，把接下来要做的列成待办。' }),
-      el('li', { text: '有几路工作同时推进时，在事项里建子事线。' }),
-      el('li', { text: '有了进展，直接记在上面。没选归属的进展会进收件箱。' }),
-    ]),
-    el('button', { class: 'btn btn--primary home-welcome__start', type: 'button', 'aria-haspopup': 'dialog', text: '新建第一件事', onClick: () => newProject(afterCreate) }),
-  ]);
-  body.append(toolbar, list, batchBar, welcome);
+  body.append(toolbar, list, batchBar);
   const nav = homeNav();
   const summaryLine = el('p', { class: 'overview-hero__sub' });
   const create = el('button', { class: 'btn action', 'aria-haspopup': 'dialog',
-    onClick: () => newProject(afterCreate) }, [glyph('plus'), '新建事项']);
+    onClick: () => newProject(afterCreate) }, ['新建事项']);
   const hero = el('div', { class: 'overview-hero' }, [
-    el('div', { class: 'grow' }, [el('h1', { class: 'record-title', text: '手头的事' }), summaryLine]), create,
+    el('div', { class: 'visually-hidden' }, [el('h1', { class: 'record-title', text: '事项' }), summaryLine]), create,
   ]);
   const { node: composer, refreshTargets } = composerCard({
     onSaved: ({ todo } = {}) => {
@@ -132,9 +121,17 @@ export function render({ query = new URLSearchParams() } = {}) {
     controller.signal.addEventListener('abort', () => watch.disconnect());
     requestAnimationFrame(() => { if (page.isConnected) watch.observe(composer); });
   }
+  // 点下其他条目时，等点击完成再收起工具，否则列表上移，松手会点空。
+  const { signal } = controller;
+  composer.addEventListener('focusin', () => composer.classList.add('is-writing'), { signal });
+  document.addEventListener('click', event => {
+    if (!composer.contains(event.target) && !composer.matches(':focus-within') && !event.target.closest?.('.sheet')) {
+      composer.classList.remove('is-writing');
+    }
+  }, { signal });
   today.node.append(quickTodos);
-  page.append(topbar({ title: '事线', subtitle: greeting(), actions: [nav.node] }),
-    el('div', { class: 'workspace' }, [el('div', { class: 'home-main' }, [hero, composer, body]), today.node]), capture);
+  page.append(topbar({ title: '事线', actions: [nav.node] }),
+    el('div', { class: 'workspace' }, [el('div', { class: 'home-main' }, [el('div', { class: 'home-entry' }, [composer, hero]), body]), today.node]), capture);
   bindStickyTopbar(page);
 
   function exitSelection() {
@@ -267,7 +264,6 @@ export function render({ query = new URLSearchParams() } = {}) {
     list.replaceChildren();
     rows.clear();
     batchBar.hidden = !selecting || !all.length;
-    welcome.hidden = all.length > 0;
     if (!all.length) {
       filters.close();
       return;
@@ -289,7 +285,7 @@ export function render({ query = new URLSearchParams() } = {}) {
     list.classList.toggle('project-list--selecting', selecting);
     for (const thread of visible) {
       const row = project(thread, {
-        filter, fresh: thread.id === freshId, reminder: ['open', 'attention'].includes(filter) ? reminders.get(thread.id) : null,
+        filter, showRecent: order === 'recent', fresh: thread.id === freshId, reminder: ['open', 'attention'].includes(filter) ? reminders.get(thread.id) : null,
         onStatusChange: !selecting && !thread.children.length ? afterStatusChange : null,
         onPick: selecting ? () => {
           if (picks.has(thread.id)) picks.delete(thread.id);
@@ -322,7 +318,7 @@ export function render({ query = new URLSearchParams() } = {}) {
   return page;
 }
 
-function project(thread, { filter, fresh, reminder, onPick, onStatusChange }) {
+function project(thread, { filter, showRecent, fresh, reminder, onPick, onStatusChange }) {
   const path = reminder ? attentionPath(reminder) : `/thread/${thread.id}`;
   const label = thread.status === 'done' ? '' : reminder?.reason || dueLabel(thread.due_date);
   const tone = reminder?.tone || dueTone(thread.due_date);
@@ -345,7 +341,7 @@ function project(thread, { filter, fresh, reminder, onPick, onStatusChange }) {
       el('div', { class: 'project__meta' }, [
         onStatusChange ? pickWorkStatus(thread, onStatusChange) : statusMark(thread),
         label ? el('span', { class: 'work-due', id: `project-due-${thread.id}`, dataset: { tone }, text: label }) : null,
-        thread.last_entry ? el('span', { text: `${relative(thread.last_activity_at)}有进展` }) : null,
+        showRecent && thread.last_entry ? el('span', { text: relative(thread.last_activity_at) }) : null,
         filter === 'waiting' && thread.status !== 'waiting' ? el('span', { text: '有工作在等回复' }) : null,
       ]),
     ]),

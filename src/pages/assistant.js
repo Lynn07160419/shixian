@@ -1,4 +1,4 @@
-import { el, glyph, isComposing } from '../dom.js';
+import { el, isComposing } from '../dom.js';
 import { confirmDialog, toast } from '../ui.js';
 import { topbar, bindStickyTopbar } from '../components/topbar.js';
 import { choiceMenu } from '../components/choice-menu.js';
@@ -35,13 +35,13 @@ export async function render({ locating = true } = {}) {
   const unavailable = el('p', { class: 'small muted', text: '智能对话暂未启用。', hidden: true });
   const welcome = welcomePanel(prepare, signal);
 
-  async function prepare(prompt, intent = '') {
+  async function prepare(prompt, intent = '', source = null) {
     if (prompt.length > input.maxLength) return toast('这些待办太多，请在清单中筛选一部分再排时间。');
     if (input.value.trim() && input.value !== prompt && !await confirmDialog({
       title: '替换还没发出的草稿？', message: input.value, confirmText: '替换草稿',
     })) return;
     input.value = prompt;
-    setChatDraft(prompt, { readOnly: true, intent });
+    setChatDraft(prompt, { readOnly: true, intent, source });
     sync(); fit(); input.focus();
   }
   const input = el('textarea', {
@@ -57,7 +57,6 @@ export async function render({ locating = true } = {}) {
   });
   const sendButton = el('button', { class: 'btn btn--primary', type: 'submit', text: '发送' });
   const stop = el('button', { class: 'btn', type: 'button', text: '停止回复', onClick: () => stopChat() });
-  const keyHint = el('span', { class: 'assistant-key-hint tiny faint' });
   const mode = choiceMenu({ label: '助手权限', choices: [['view', '只读'], ['act', '允许操作']],
     onSelect: value => {
       setReviewMode(value === 'view');
@@ -67,10 +66,10 @@ export async function render({ locating = true } = {}) {
     'aria-haspopup': 'dialog', onClick: () => showQuestions(prepare) });
   const composer = el('form', { class: 'assistant-composer', onSubmit: event => { event.preventDefault(); send(); } }, [
     input, el('div', { class: 'assistant-composer__bar' }, [
-      mode.node, questions, el('div', { class: 'grow' }), keyHint, stop, sendButton,
+      mode.node, questions, el('div', { class: 'grow' }), stop, sendButton,
     ]),
   ]);
-  const jump = el('button', { class: 'chat-jump', hidden: true, onClick: toLatest }, ['回到最新', glyph('down')]);
+  const jump = el('button', { class: 'chat-jump', hidden: true, onClick: toLatest }, ['回到最新']);
   const dock = el('div', { class: 'dock assistant-dock' }, [jump, composer]);
   const history = el('button', { class: 'btn btn--sm', text: '历史', 'aria-haspopup': 'dialog',
     onClick: () => showHistory(row => switchTo(row)) });
@@ -119,15 +118,14 @@ export async function render({ locating = true } = {}) {
     sendButton.disabled = busy || !input.value.trim() || !chat.config?.configured;
     stop.hidden = !chat.busy;
     sendButton.hidden = chat.busy;
-    reset.hidden = !chat.messages.length && !input.value.trim();
+    reset.hidden = !chat.messages.length;
     history.hidden = !recentChats.length;
     history.disabled = reset.disabled = busy;
     mode.setValue(chat.readOnly ? 'view' : 'act');
     mode.button.disabled = busy;
     questions.hidden = !chat.messages.length;
     retry.disabled = busy;
-    input.placeholder = chat.readOnly ? '继续问，或说说草案想怎么改…' : '问一问，或说说你要做的操作…';
-    keyHint.textContent = chat.busy ? '回复时可先写下一条消息' : 'Enter 发送 · Shift + Enter 换行';
+    input.placeholder = chat.messages.length ? '继续问…' : '问事线…';
     for (const view of planViews.values()) view.setBusy(busy);
   }
   function fit() {
@@ -139,6 +137,7 @@ export async function render({ locating = true } = {}) {
     const showWelcome = !chat.messages.length;
     const refreshWelcome = showWelcome && (welcome.node.hidden || renderedCount === -1);
     welcome.node.hidden = !showWelcome;
+    page.dataset.empty = String(showWelcome);
     if (refreshWelcome) welcome.update();
     welcome.start.hidden = !chat.config?.configured;
     unavailable.hidden = !chat.config || chat.config.configured;
@@ -154,7 +153,7 @@ export async function render({ locating = true } = {}) {
       lastMessage = chat.messages.at(-1);
     }
     log.querySelector('.assistant-partial')?.remove();
-    if (chat.partial) log.append(el('article', { class: 'assistant-partial assistant-message assistant-message--assistant' },
+    if (chat.partial && !log.querySelector('.schedule-draft:last-child')) log.append(el('article', { class: 'assistant-partial assistant-message assistant-message--assistant' },
       [richText(assistantText(chat.partial, { partial: true }))]));
     if (input.value !== chat.draft) input.value = chat.draft;
     sync(); fit();
@@ -193,14 +192,17 @@ export async function render({ locating = true } = {}) {
         if (!result.summary && !result.error) continue;
         const row = el('div', { class: 'assistant-result', dataset: { result: result.ok ? 'success' : result.cancelled ? 'cancelled' : 'error' } });
         row.append(result.ok && result.path
-          ? recordLink(result.summary + ' ›', result.path, key)
+          ? recordLink(result.summary, result.path, key)
           : el('span', { text: result.summary || result.error }));
         fragment.append(row);
       } else if (message.content?.trim()) {
         const user = message.role === 'user';
+        const previous = results.get(chat.messages[i - 1]);
+        if (!user && (message.acknowledgement || message.tool_calls?.length && message.content.length <= 40)) continue;
+        if (!user && previous?.proposed && message.content.length <= 40 && /^(?:已(?:按|生成|更新|排好|调整|安排)|安排好了|排好了|草案已|草稿已)/.test(message.content) &&
+            !/未能|排不下|不够|不足|无法|冲突|没排|未排|剩余任务|未安排|没法|未列入|不下|未纳入/.test(message.content)) continue;
         const body = user ? el('div', { class: 'assistant-message__text', text: message.content }) : richText(assistantText(message.content), key);
-        const acknowledgement = results.get(chat.messages[i - 1])?.ok && body.textContent.length < 40;
-        const showTools = !user && !message.tool_calls?.length && !acknowledgement;
+        const showTools = !user && !previous?.proposed && !(previous?.ok && body.textContent.length < 40);
         fragment.append(el('article', { class: `assistant-message assistant-message--${message.role}`,
           'aria-label': user ? '你' : '事线助手' }, [body, showTools ? answerTools(body, prepare) : null]));
       }

@@ -159,6 +159,14 @@ const inputText = value => {
   const input = document.querySelector('.assistant-input');
   input.value = value; input.dispatchEvent(new Event('input'));
 };
+await test('快捷排今天成功后直接展示表格，省去第二次模型确认', 'inline', async () => {
+  document.querySelector('.assistant-intents button').click();
+  findButton(document, '发送').click();
+  await wait(() => !chat.busy && card() && !card().querySelector('button').disabled);
+  assert(posts.length === 1 && posts[0].messages[0].intent === 'plan');
+  assert(chat.messages.at(-1).role === 'assistant' && !document.querySelector('.assistant-message--assistant'));
+  assert(!card().querySelector('.draft-state').hidden);
+});
 await test('先做什么启用只读，工具越权时网页也会拦截，能在本轮结束后切换权限', 'read-only', async () => {
   document.querySelectorAll('.assistant-intents button')[1].click();
   assert(chat.readOnly);
@@ -211,6 +219,12 @@ await test('回复里的旧收件箱链接直接定位随手待办，失效链�
     assert(!text.querySelector('script') && text.textContent.includes('<script>'));
     findButton(document, '给这几项排时间').click();
     assert(chat.draft.includes('校对样稿') && chat.draft.includes('归档资料') && chat.readOnly && posts.length === 1);
+    inputText(chat.draft + '\n每项半小时。');
+    assert(chat.source.todos.join() === '12,13');
+    inputText(chat.draft.replace('· 校对样稿\n', ''));
+    assert(chat.source.todos.join() === '13');
+    inputText('');
+    assert(!chat.source);
     findButton(document, '记成待办').click();
     document.querySelector('.sheet .chat-choice').click();
     assert(document.querySelector('.sheet [aria-label="待办内容"]').value === '待办「校对样稿」');

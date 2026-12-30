@@ -106,12 +106,7 @@ export function openQuickJump() {
   });
   const list = el('div', { class: 'jump__list', id: listId, role: 'listbox', 'aria-label': '跳转目标' });
   const empty = el('p', { class: 'jump__empty', role: 'status' });
-  const foot = el('div', { class: 'jump__keys', 'aria-hidden': 'true' }, [
-    el('span', {}, [el('kbd', { text: '↑' }), el('kbd', { text: '↓' }), ' 选择']),
-    el('span', {}, [el('kbd', { text: 'Enter' }), ' 打开']),
-    el('span', {}, [el('kbd', { text: 'Esc' }), ' 关闭']),
-  ]);
-  const dialog = sheet({ title: '搜索与跳转', footer: foot, onClose: () => { current = null; } });
+  const dialog = sheet({ title: '搜索与跳转', onClose: () => { current = null; } });
   dialog.panel.classList.add('sheet--jump');
   dialog.body.append(input, list, empty);
 
@@ -140,7 +135,7 @@ export function openQuickJump() {
       children: [
         el('span', { class: 'status-dot jump__dot', dataset: { status: thread.status }, 'aria-hidden': 'true' }),
         el('span', { class: 'jump__name' }, [
-          parent ? el('span', { class: 'jump__parent' }, [...highlight(parent.title, query), el('span', { class: 'jump__sep', text: ' › ' })]) : null,
+          parent ? el('span', { class: 'jump__parent' }, [...highlight(parent.title, query), el('span', { class: 'jump__sep', text: ' / ' })]) : null,
           el('span', { class: 'jump__title' }, highlight(thread.title, query)),
         ]),
         threadMeta(thread, byPerson),
@@ -153,7 +148,6 @@ export function openQuickJump() {
       id: `p${page.path.replace(/\W+/g, '-')}`,
       onPick: () => go(page.path),
       children: [
-        el('span', { class: 'jump__icon', 'aria-hidden': 'true', html: icon.arrow }),
         el('span', { class: 'jump__name' }, [el('span', { class: 'jump__title' }, highlight(page.label, query))]),
         el('span', { class: 'jump__meta', text: page.hint }),
       ],
@@ -200,7 +194,6 @@ export function openQuickJump() {
           id: 'search',
           onPick: () => go(`/search?q=${encodeURIComponent(query)}`),
           children: [
-            el('span', { class: 'jump__icon', 'aria-hidden': 'true', html: icon.search }),
             el('span', { class: 'jump__name' }, [el('span', { class: 'jump__title', text: `在全部进展和附件里搜索「${query}」` })]),
           ],
         })]),
@@ -247,7 +240,7 @@ export function openShortcutHelp() {
     el('span', { class: 'keys-row__keys' }, keys.flatMap((key, i) => [i ? el('span', { class: 'keys-row__or', text: '或' }) : null, el('kbd', { text: key })]).filter(Boolean)),
     el('span', { class: 'keys-row__text', text }),
   ]);
-  const dialog = sheet({ title: '快捷键', description: '在电脑上用键盘，几件事之间来回切换会快很多。正在输入文字时，单字母快捷键不会生效。' });
+  const dialog = sheet({ title: '快捷键', description: '输入时不触发单字母快捷键。' });
   dialog.body.append(el('div', { class: 'keys' }, [
     row([`${modKey}K`, '/'], '搜索事项、待办、安排或页面'),
     row(['N'], '开始写进展或待办'),

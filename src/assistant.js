@@ -22,7 +22,7 @@ const listeners = new Set();
 const reviewTools = new Set(['get_timetable', 'get_schedules', 'get_records', 'query_classrooms', 'propose_schedule']);
 const historyLimit = 8;
 export const recentChats = [];
-export const chat = { messages: [], draft: '', readOnly: false, intent: '', busy: false, activity: '', partial: '', error: '', config: null };
+export const chat = { messages: [], draft: '', readOnly: false, intent: '', source: null, busy: false, activity: '', partial: '', error: '', config: null };
 let controller = null;
 let stopping = false;
 
@@ -32,6 +32,7 @@ try {
   if (typeof saved.draft === 'string') chat.draft = saved.draft;
   chat.readOnly = saved.readOnly === true;
   chat.intent = saved.intent || '';
+  chat.source = saved.source || null;
   if (Array.isArray(saved.history)) recentChats.push(...saved.history.filter(row => Array.isArray(row?.messages)).slice(0, historyLimit));
   const pending = new Map();
   for (const message of chat.messages) {
@@ -48,8 +49,8 @@ try {
 } catch { /* A new conversation can still run when session storage is unavailable. */ }
 
 function activeChat() {
-  const { messages, draft, readOnly, intent, error } = chat;
-  return { messages, draft, readOnly, intent, error };
+  const { messages, draft, readOnly, intent, source, error } = chat;
+  return { messages, draft, readOnly, intent, source, error };
 }
 
 function save() {
@@ -69,10 +70,28 @@ export function watchChat(listener) {
   return () => listeners.delete(listener);
 }
 
-export function setChatDraft(value, { readOnly = chat.readOnly, intent = '' } = {}) {
+// 追加要求时仍能区分同名待办。用户从问题里删去某一项后，不再把它交给助手。
+function editedSource(value) {
+  if (chat.source?.thread) {
+    const title = repo.getThread(chat.source.thread)?.title;
+    if (title && value.includes(`「${title}」`)) return chat.source;
+  }
+  if (Array.isArray(chat.source?.todos)) {
+    const lines = new Set(value.split('\n').map(line => line.trim()));
+    const todos = chat.source.todos.filter(id => {
+      const todo = repo.getTodo(id);
+      return todo && lines.has(`· ${todo.title}`);
+    });
+    if (todos.length) return { todos };
+  }
+  return null;
+}
+
+export function setChatDraft(value, { readOnly = chat.readOnly, intent = '', source = editedSource(value) } = {}) {
   chat.draft = value;
   chat.readOnly = readOnly;
   chat.intent = intent;
+  chat.source = source;
   save();
 }
 
@@ -192,7 +211,8 @@ export async function sendChat(text) {
   const intent = priorityQuestion ? 'priorities' : chat.intent;
   const readOnly = chat.readOnly || !!intent || /只给建议|只做回顾|只起草|只读查询|不(要)?(修改|改动|写入|保存)任何记录/.test(content);
   chat.messages.push({ role: 'user', content, sent_at: new Date().toISOString(), read_only: readOnly,
-    ...(intent ? { intent } : {}) });
+    ...(intent ? { intent } : {}), ...(chat.source ? { source: chat.source } : {}) });
+  chat.source = null;
   chat.draft = '';
   chat.intent = '';
   save();
@@ -255,6 +275,11 @@ export async function continueChat() {
           finalOnly ||= !outcome.ok;
         }
         chat.messages.push({ role: 'tool', tool_call_id: tool.id, content: JSON.stringify(outcome) });
+        // 只要求一张当天表的快捷操作到此即完成，页面直接展示草案。
+        if (question?.intent === 'plan' && calls.length === 1 && outcome.ok && outcome.proposed) {
+          chat.messages.push({ role: 'assistant', content: '已生成安排草案。', acknowledgement: true });
+          return;
+        }
         save();
         notify();
       }
@@ -285,7 +310,7 @@ function switchChat(next) {
 }
 
 export function newChat() {
-  if (!chat.busy) switchChat({ messages: [], draft: '', readOnly: false, intent: '', error: '' });
+  if (!chat.busy) switchChat({ messages: [], draft: '', readOnly: false, intent: '', source: null, error: '' });
 }
 
 export function resumeChat(row) {

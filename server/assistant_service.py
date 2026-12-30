@@ -43,7 +43,7 @@ INSTRUCTIONS = """你是用户自己的事线助手，使用简洁、自然的�
 标为发送日期未记录的旧消息也不能当作今天的消息。用户明确指定其他日期时按指定日期查询。
 today_schedule 只包含今天已确认保存的安排，null 表示今天没有已确认的安排表。
 其他日期的安排和历史聊天中的建议不能说成今天已定的安排，也不自动顺延到今天。
-用户主要需要每天一张“几点到几点做什么”的完整全天安排表。问“今天有什么事/怎么安排”时，读取当天日程并直接生成这张表。
+用户只问“今天有什么事”时，只列剩余的已定时段。用户要求排时间才生成一张“几点到几点做什么”的完整全天安排表。
 回复不复述内部时间标注；需要提及旧安排时直接注明它所属的日期。
 只有未完结事项或未完成待办的 due_date 能证明截止日。recent_entries 只是进展记录，里面提到的旧通知、
 过去的日期和课程要求不能当成未完成任务、将来截止日或优先级依据。没有截止日就不写到期。
@@ -89,7 +89,7 @@ propose_schedule 返回 retryable 的时间冲突时，依据 busy_times 重新�
 同名的多条课表或其他日期的同名课程，用户没有明确要求就不要一起改删。
 时间不明确时先问；未提供地点时可保留为“待定”，不猜教学楼或教室。“待定”只是没填地点的占位，安排表和课表页不显示它；
 用户问起时说明这一点，并问要不要补上地点。课表操作成功后才说已保存。
-表格生成或调整后只用一句话回应，例如“已按你说的更新这张表。” 不在正文复述表格，不再问一遍是否确认。
+表格生成或调整后，只说明装不下、需要取舍的内容。无遗漏就只回复“已生成草案。”
 用户问空闲教室、自习地点或某段时间哪里能坐时，调用 query_classrooms 查询去哪儿自习的最新已同步数据。
 可以按日期、起止时间、教学楼、楼层和座位数查询。现在默认北京时间；未给结束时间时查询该时点空闲至何时。
 时间或地点条件不足时只询问必要信息；“现在”可以直接查。简称和全称对应到工具列出的教学楼名称。
@@ -271,7 +271,25 @@ def today_gaps(now, calendar, schedule):
     return gaps
 
 
-def workspace(snapshot, *, now=None, intent=None):
+def available_time_reply(question, gaps):
+    """纯空档查询直接给计算结果。涉及取舍、指定范围或追问时仍交给助手。"""
+    if gaps is None:
+        return None
+    query = re.sub(r'\s+', '', question)
+    match = re.fullmatch(r'(?:今天|今日)(?:从现在起|剩下|还剩|还有|有)?(?:哪些|什么|几段)?'
+                         r'(?:(?:连续|至少)?(\d{1,3})分钟(?:以上)?的?)?(?:空档|空当|空闲时间|空闲时段)[？?。]?', query)
+    if not match:
+        return None
+    minimum = int(match[1] or 0)
+    if '几段' in query:
+        return f'{sum(row["minutes"] >= minimum for row in gaps)} 段。'
+    spans = [f'{row["time"]}（{row["minutes"]} 分钟）' for row in gaps if row['minutes'] >= minimum]
+    if spans:
+        return '\n'.join(spans)
+    return f'今天没有连续 {minimum} 分钟的空档。' if minimum else '今天没有剩余空档。'
+
+
+def workspace(snapshot, *, now=None, intent=None, source=None):
     priorities = intent == 'priorities'
     now = (now or datetime.now(SHANGHAI)).astimezone(SHANGHAI)
     today = now.date().isoformat()
@@ -348,8 +366,24 @@ def workspace(snapshot, *, now=None, intent=None):
         recent = latest
     if priorities or intent == 'followups':
         completed = []
+    # 先按提问来源排序。否则久未更新的事项及其进展可能被最近 20 条无关记录挤出上下文。
+    scope = {}
+    if not intent and isinstance(source, dict):
+        selected = source.get('todos')
+        if isinstance(selected, list):
+            ids = {value for value in selected if type(value) is int}
+            todos.sort(key=lambda row: row['id'] not in ids)
+            scope['selected_todo_ids'] = [row['id'] for row in todos[:300] if row['id'] in ids]
+        owner = source.get('thread')
+        if type(owner) is int and any(row['id'] == owner for row in summaries):
+            scope['selected_thread_id'] = owner
+            owners = {owner, *(row['id'] for row in children.get(owner, []))}
+            summaries.sort(key=lambda row: row['id'] not in owners)
+            todos.sort(key=lambda row: row['thread_id'] not in owners)
+            recent.sort(key=lambda row: owners.isdisjoint(links.get(row['id'], [])))
     candidates = [row['id'] for row in todos[:300] if row['weekday_hint'] in (None, WEEKDAYS[now.weekday()])]
     return {
+        **scope,
         "now": now.isoformat(timespec="seconds"),
         "today": today,
         "weekday": WEEKDAYS[now.weekday()],
@@ -485,7 +519,7 @@ class Assistant:
         if intent:
             # 快捷提问独立核对现在的候选，不把上一轮的建议当成已确认的任务。
             turns = turns[max(i for i, msg in enumerate(turns) if msg['role'] == 'user'):]
-        context = workspace(snapshot, now=now, intent=intent)
+        context = workspace(snapshot, now=now, intent=intent, source=user.get("source"))
         drafts = [] if intent else pending_plans(messages)
         if intent in ('weekly', 'followups'):
             study_calendar = None
@@ -501,6 +535,11 @@ class Assistant:
         context.update(study_calendar=study_calendar,
                        today_gaps=today_gaps(now, study_calendar, context['today_schedule']),
                        pending_schedule=drafts[0] if drafts else None, other_pending_schedules=drafts[1:])
+        if not intent and messages[-1]['role'] == 'user':
+            answer = available_time_reply(user['content'], context['today_gaps'])
+            if answer:
+                yield {"message": {"role": "assistant", "content": answer}, "revision": revision}
+                return
         rules = INSTRUCTIONS + '\n\n' + PLANNING_SKILLS + "\n本轮时间基准：" + clock_label(now)
         available = TOOLS
         if read_only:
@@ -514,11 +553,20 @@ class Assistant:
             rules += '\n只回顾 week_start 到 today（含）之间发生的进展和已勾选的待办。不要把未勾选的计划当成完成。'
         if intent == 'followups':
             rules += ('\nthreads 是所有在等回复的末级事项，已按等待起点排序，recent_entries 每项至多一条最新进展。'
+                      '每件事只展示事项链接、从哪天开始等和一句草稿，不另列摘要。'
                       '没有明确联系人时不猜姓名，已有回复迹象时先提醒核对。每条可复制的草稿单独一行，以 > 和空格起头，不加引号。')
         if priorities:
-            rules += ('\n本轮从 today_todo_ids 选最多三项。只使用当前资料。每项直接用待办的 link，给一个具体的下一步。'
-                      '有明确到期的在办事项也可列出。旧进展、已完成或指定其他星期几的任务不列入。不要生成表格。')
+            rules += ('\n本轮从 today_todo_ids 选最多三项。每项一行，标题用待办的 link，后接一个能立即执行的动作。'
+                      '动作写在同一行，尽量短于20个字。没有引言、标题、理由和总结。'
+                      '旧进展、已完成或指定其他星期几的任务不列入。不要生成表格。')
             final_only = True
+        rules += (
+            '\n回答只保留用户需要的结果。先说答案，不复述问题，不加开场、标题、套话或结尾追问。'
+            '简单问题用一句。只问两节课之间是否够用，直接给时段、可用分钟和结论；同时问其他空档时，另用一行列出其余时间。'
+            '用户要求详细说明时按要求展开。回顾按事项各一行，只写本周确实发生的变化和未解决的问题，不列无关事项。'
+            'selected_todo_ids 是用户本次选中的待办范围。selected_thread_id 指本次打开的事项，包含其子事线，优先核对其最新进展。'
+            '排表只添加有具体内容的时段。留空的时间不写成机动、缓冲、自由时间。'
+        )
         payload = {
             "model": config["model"], "stream": True, "max_tokens": 4096,
             "messages": [{"role": "system", "content": rules},

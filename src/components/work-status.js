@@ -29,7 +29,6 @@ export function pickWorkStatus(thread, onChange) {
   menu.node.classList.add('work-status-menu');
   menu.button.classList.add('work-status', 'work-status--picker');
   menu.button.dataset.status = thread.status;
-  menu.button.prepend(el('span', { class: 'work-status__dot', 'aria-hidden': 'true' }));
   return menu.node;
 }
 

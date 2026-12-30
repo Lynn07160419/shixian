@@ -85,6 +85,7 @@ export const icon = {
 
 // 常用入口共用一套 24px 线条图标。路径全部来自本地常量。
 const outlines = {
+  copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7.5 3v4m9-4v4M3 10h18M8 14h1m5 0h1m-7 3.5h1"/>',
   tasks: '<path d="m3 6 1.5 1.5L8 4m3 2h10M3 13l1.5 1.5L8 11m3 2h10M4 20h2m5 0h10"/>',
   pen: '<path d="m14 6 4 4M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19l-5 1Zm9 0h7"/>',

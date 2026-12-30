@@ -75,9 +75,9 @@ export async function render({ params, query = new URLSearchParams() }) {
   const ask = el('button', {
     class: 'btn btn--sm ask-thread', onClick: () => {
       const title = repo.getThread(id)?.title;
-      askAssistant(`请从「${title}」（事项编号 ${id}）及其子事线的记录里，梳理最近进展、待办和正在等的回复。标出下一步建议，附上对应的事线链接。这次只分析，保留原记录。`);
+      askAssistant(`「${title}」最近进展如何？下一步做什么？`, { source: { thread: id } });
     },
-  }, [glyph('sparkle'), '问助手']);
+  }, ['问助手']);
   const bar = topbar({
     back: true, title: '', actions: sharedMode ? [ask, editButton] : [editButton],
     backFallback: () => {
@@ -272,7 +272,6 @@ export async function render({ params, query = new URLSearchParams() }) {
     head.appendChild(el('h1', { class: 'record-title', text: draftName?.trim() || t.title }));
     head.appendChild(el('div', { class: 'thread-head__meta' }, [
       t.children.length ? statusMark(t) : editing ? null : pickWorkStatus(t, afterQuickStatus),
-      t.children.length ? el('span', { class: 'thread-head__time', text: '状态由子事线汇总' }) : null,
       !editing ? waitingDuration(t) : null,
       parent ? el('span', { class: 'thread-head__time thread-head__scope', text: `主事项 · ${parent.title}` }) : null,
       t.open_todos + t.done_todos > 0 ? taskMeter(t) : null,
@@ -379,7 +378,7 @@ export async function render({ params, query = new URLSearchParams() }) {
     return el('aside', { class: 'latest-context' }, [
       el('h2', { class: 'section__title', text: '最近进展' }),
       t.last_entry ? el('p', { class: 'latest-context__time', text: relative(t.last_entry.occurred_at) }) : null,
-      el('p', { class: 'latest-context__text', text: t.last_entry ? repo.entryPreview(t.last_entry) : '有新消息时，记下来就会显示在这里。' }),
+      el('p', { class: 'latest-context__text', text: t.last_entry ? repo.entryPreview(t.last_entry) : '暂无进展' }),
     ]);
   }
 
