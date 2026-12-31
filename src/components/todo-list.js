@@ -6,8 +6,9 @@ import * as repo from '../repo.js';
 import { pickThreads } from './thread-picker.js';
 import { quickDates } from './date-tools.js';
 import { go, todoPath } from '../router.js';
+import { agendaDays, agendaText } from './todo-agenda.js';
 
-export function todoCheckbox(todo, onChange) {
+export function todoCheckbox(todo, onChange, orderedOpen) {
   return el('button', {
     class: 'todo__box', role: 'checkbox', 'aria-checked': String(todo.done),
     'aria-label': todo.title, html: icon.check,
@@ -15,7 +16,7 @@ export function todoCheckbox(todo, onChange) {
       const control = event.currentTarget;
       control.disabled = true;
       control.setAttribute('aria-busy', 'true');
-      const pending = todo.done ? [] : repo.todosOfThread(todo.thread_id).filter((item) => !item.done);
+      const pending = todo.done ? [] : (orderedOpen ?? repo.todosOfThread(todo.thread_id).filter((item) => !item.done));
       const index = pending.findIndex((item) => item.id === todo.id);
       const next = index >= 0 ? pending[index + 1] || pending[index - 1] : null;
       try {
@@ -41,23 +42,35 @@ export function playCompletion(control) {
   return new Promise((resolve) => setTimeout(resolve, reduceMotion() ? 240 : 420));
 }
 
-export function renderTodos(threadId, { editing = false, onChange } = {}) {
+export function renderTodos(threadId, { editing = false, onChange, agenda } = {}) {
   const todos = repo.todosOfThread(threadId);
   const open = todos.filter((todo) => !todo.done);
   const done = todos.filter((todo) => todo.done);
-  const row = (todo) => el('div', { class: 'todo', dataset: { done: String(todo.done), todoId: String(todo.id) } }, [
-    todoCheckbox(todo, onChange),
-    el(editing ? 'button' : 'span', { class: 'todo__text', text: todo.title, title: editing ? '修改待办' : null, onClick: editing ? () => editTodo(todo, onChange) : null }),
-    todo.due_date && !todo.done ? el('span', {
+  const days = agenda && agendaDays(open);
+  const orderedOpen = days?.flatMap(day => day.items.map(item => item.todo));
+  function row(todo, item) {
+    const title = editing ? el('button', {
+      class: 'todo__text', text: todo.title, title: '修改待办', onClick: () => editTodo(todo, onChange),
+    }) : item ? agendaText(item, agenda.expanded) : el('span', { class: 'todo__text', text: todo.title });
+    const due = !agenda && todo.due_date && !todo.done ? el('span', {
       class: 'todo__due', dataset: { tone: dueTone(todo.due_date) },
       text: dueLabel(todo.due_date),
+    }) : null;
+    return el('div', {
+      class: 'todo', dataset: { done: String(todo.done), todoId: String(todo.id) },
+    }, [todoCheckbox(todo, onChange, orderedOpen), title, due]);
+  }
+  const pending = days ? days.map(day => el('section', { class: 'agenda-day' }, [
+    day.date || days.length > 1 ? el('h2', {
+      class: 'agenda-day__label', text: day.label, dataset: { tone: day.tone },
     }) : null,
-  ]);
+    ...day.items.map(item => row(item.todo, item)),
+  ])) : open.map(todo => row(todo));
   return el('div', { class: 'todos' }, [
-    ...open.map(row),
+    ...pending,
     done.length ? el('details', { class: 'work-completed', dataset: { completedThread: String(threadId) } }, [
       el('summary', { text: '已完成' }),
-      ...done.map(row),
+      ...done.map(todo => row(todo)),
     ]) : null,
   ]);
 }

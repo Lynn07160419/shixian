@@ -58,8 +58,10 @@ export async function render({ params, query = new URLSearchParams() }) {
   const content = el('div');
   const view = params[1] || 'overview';
   const expanded = new Set();
+  const agenda = { expanded: new Set() };
   let recordFilter = query.get('filter') || 'all';
   let locatedTodo = queryId(query, 'todo');
+  if (locatedTodo) agenda.expanded.add(locatedTodo);
 
   const savedDraft = pendingInfo(thread);
   let editing = editingId === id || Object.keys(savedDraft).length > 0;
@@ -87,7 +89,7 @@ export async function render({ params, query = new URLSearchParams() }) {
   });
   const barTitle = bar.querySelector('.topbar__brand');
   const tabs = el('nav', { class: 'view-tabs detail-tabs', 'aria-label': '事项视图' }, [
-    ['overview', '总览'], ['records', '进展记录'], ['todos', '待办记录'],
+    ['overview', '总览'], ['records', '进展'], ['todos', '待办'],
   ].map(([value, label]) => el('button', {
     class: 'view-tab', 'aria-pressed': String(view === value), dataset: { navKey: `view:${value}` },
     text: label,
@@ -186,23 +188,27 @@ export async function render({ params, query = new URLSearchParams() }) {
     editor.hidden = !editing;
     editor.replaceChildren(...(editing ? [editInfo(t), editManagement(t)] : []));
     const openCompleted = new Set([...body.querySelectorAll('[data-completed-thread][open]')].map((node) => node.dataset.completedThread));
+    const latestOpen = !!content.querySelector('.latest-context[open]');
     head.replaceChildren(header(t));
     composer?.refresh(t);
     content.replaceChildren();
     if (view === 'records') content.appendChild(timelineBlock(t));
     else if (view === 'todos') content.appendChild(todoRecords(t));
     else if (t.children.length) {
-      const coordination = repo.todosOfThread(id).length ? todoBlock(t, '统筹待办') : null;
+      const coordination = repo.todosOfThread(id).length ? coordinationBlock(t) : null;
       const branches = branchBlock(t, operation === 'reopen' ? changedTodo : locatedTodo);
       content.appendChild(branches);
       if (coordination) content.appendChild(coordination);
-    } else if (t.open_todos + t.done_todos) {
-      content.appendChild(el('div', { class: 'leaf-overview' }, [todoBlock(t), latestBlock(t)]));
     } else {
-      if (t.status !== 'done') content.append(el('button', {
+      const overview = el('div', { class: 'leaf-overview' });
+      if (t.open_todos + t.done_todos) overview.append(el('section', {
+        dataset: { taskOwner: String(id) }, 'aria-label': '待办',
+      }, [renderTodos(id, { editing, onChange: paint, agenda })]));
+      else if (t.status !== 'done') overview.append(el('button', {
         class: 'text-link first-todo', 'aria-haspopup': 'dialog', onClick: () => addTodoDialog(t, paint),
       }, [glyph('plus'), '添加第一项待办']));
-      content.appendChild(latestBlock(t));
+      if (t.last_entry) overview.append(latestBlock(t.last_entry, latestOpen));
+      content.append(overview);
     }
     for (const group of body.querySelectorAll('[data-completed-thread]')) group.open = openCompleted.has(group.dataset.completedThread);
     collect();
@@ -308,15 +314,15 @@ export async function render({ params, query = new URLSearchParams() }) {
   }
 
   /* ── 待办 ── */
-  function todoBlock(t, title = '接下来要做的') {
+  function coordinationBlock(t) {
     const { total, done } = todoProgress(id);
     const hasPending = done < total;
     const hasBranchTodos = t.open_todos + t.done_todos > total;
     const head = hasPending ? el('div', { class: 'section__head' }, [
-      el('h2', { class: 'section__title', text: title }),
+      el('h2', { class: 'section__title', text: '统筹待办' }),
       hasBranchTodos ? el('span', { class: 'section__count', text: `${done}/${total}` }) : null,
     ]) : null;
-    return el('section', { class: 'section', dataset: { taskOwner: String(t.id) }, 'aria-label': t.children.length ? '统筹待办' : '待办' }, [
+    return el('section', { class: 'section', dataset: { taskOwner: String(t.id) }, 'aria-label': '统筹待办' }, [
       head, renderTodos(id, { editing, onChange: paint }),
     ]);
   }
@@ -374,11 +380,21 @@ export async function render({ params, query = new URLSearchParams() }) {
     return container;
   }
 
-  function latestBlock(t) {
-    return el('aside', { class: 'latest-context' }, [
-      el('h2', { class: 'section__title', text: '最近进展' }),
-      t.last_entry ? el('p', { class: 'latest-context__time', text: relative(t.last_entry.occurred_at) }) : null,
-      el('p', { class: 'latest-context__text', text: t.last_entry ? repo.entryPreview(t.last_entry) : '暂无进展' }),
+  function latestBlock(entry, open) {
+    const text = repo.entryPreview(entry);
+    const line = text.split('\n', 1)[0].trim();
+    const label = el('span', { class: 'latest-context__label', text: '最近进展' });
+    const body = el('p', { class: 'latest-context__text', text });
+    if (text === line && [...line].length <= 24) {
+      return el('aside', { class: 'latest-context' }, [label, body]);
+    }
+    return el('details', { class: 'latest-context', open }, [
+      el('summary', {}, [
+        label,
+        el('span', { class: 'latest-context__preview', text: [...line].slice(0, 24).join('') + '…' }),
+        el('span', { class: 'latest-context__time', text: relative(entry.occurred_at) }),
+      ]),
+      body,
     ]);
   }
 

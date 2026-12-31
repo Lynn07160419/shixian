@@ -944,6 +944,60 @@ async function run() {
     saveProgress.click(); await waitFor(() => input.value === '');
     equal(recordCount(), 1); equal(repo.inboxEntries()[0].attachments.length, 1);
   });
+  await test('总览按截止日和时段排列，勾选后聚焦下一行，展开原文不改动待办', async () => {
+    const t = await thread();
+    const today = repo.todayYmd();
+    const late = await repo.addTodo(t.id, '11:00–12:00｜核对展品', today);
+    const next = await repo.addTodo(t.id, '布展｜9：00 至 10：00 校对海报。请逐项检查标点、尺寸和字体。', today);
+    const first = await repo.addTodo(t.id, '08:00-08:30 | 领取物料', today);
+    const due = await repo.addTodo(t.id, '18:00 前交稿', today);
+    const tomorrow = await repo.addTodo(t.id, '整理照片', repo.addDays(today, 1));
+    const undated = await repo.addTodo(t.id, '联系印刷店');
+    const note = '清单已确认\n\n第二批展品已到，先检查外包装，再签收。';
+    await repo.recordEntry({ content: note, threadIds: [t.id] });
+    mount(await detail({ params: [String(t.id)] }));
+    const overview = () => document.querySelector('.leaf-overview');
+    const row = (todo) => overview().querySelector(`[data-todo-id="${todo.id}"]`);
+    const text = (todo) => row(todo).querySelector('.todo__text');
+    equal([...overview().querySelectorAll('h2')].map(h => h.textContent), ['今天', '明天', '未定日期']);
+    equal([...overview().querySelectorAll('.todo')].map(r => Number(r.dataset.todoId)),
+      [first, next, late, due, tomorrow, undated].map(item => item.id));
+    assert(!overview().querySelector('.todo__due'));
+    equal(text(due).textContent, due.title);
+    equal(text(next).querySelector('.agenda-time').textContent, '09:00–10:00');
+    assert(!text(next).textContent.includes('标点'));
+    text(next).click();
+    equal(text(next).textContent, next.title);
+    assert(!repo.getTodo(next.id).done);
+    const progress = () => overview().querySelector('.latest-context');
+    assert(!progress().open && !progress().querySelector('summary').textContent.includes('第二批'));
+    progress().querySelector('summary').click();
+    equal(progress().querySelector('.latest-context__text').textContent, note);
+    row(first).querySelector('[role="checkbox"]').click();
+    await waitFor(() => row(first).dataset.done === 'true');
+    assert(document.activeElement === row(next).querySelector('[role="checkbox"]'));
+    assert(progress().open);
+    equal(text(next).textContent, next.title);
+    text(next).click();
+    equal(text(next).getAttribute('aria-expanded'), 'false');
+    button(document, '编辑事项').click();
+    equal(text(next).textContent, next.title);
+    equal(repo.getTodo(next.id).title, next.title);
+  });
+  await test('总览保留逾期提醒，异常时段、无日期和无进展的待办不产生多余信息', async () => {
+    const t = await thread();
+    const day = repo.addDays(repo.todayYmd(), -1);
+    const todo = await repo.addTodo(t.id, '17:30–12:00｜再次确认时间', day);
+    mount(await detail({ params: [String(t.id)] }));
+    assert(document.querySelector('.agenda-day__label[data-tone="danger"]').textContent.includes('逾期'));
+    equal(document.querySelector('.todo__text').textContent, todo.title);
+    assert(!document.querySelector('.latest-context, .agenda-time'));
+    destroyDetail();
+    await repo.updateTodo(todo.id, { due_date: null });
+    mount(await detail({ params: [String(t.id)] }));
+    assert(!document.querySelector('.agenda-day__label'));
+    equal(document.querySelector('.todo__text').textContent, todo.title);
+  });
   await test('总览只预览少量待办和最近进展，定位与子事线详情仍能查看其余待办', async () => {
     const p = await thread('总项目');
     const c = await repo.createThread({ title: '流程', parent_id: p.id });
@@ -1099,7 +1153,7 @@ async function run() {
     await waitFor(() => status()?.textContent === '等回复');
     equal(repo.getThread(parent.id).status, 'waiting');
     equal(draft().value, '待补的票数');
-    equal(document.querySelector('.detail-tabs [aria-pressed="true"]').textContent, '进展记录');
+    equal(document.querySelector('.detail-tabs [aria-pressed="true"]').textContent, '进展');
     assert(document.activeElement === status());
     assert(document.querySelector('.thread-head__meta').textContent.includes('今天开始等'));
     assert(document.querySelector('.tl-item').textContent.includes('已收集两组票数'));
@@ -1266,7 +1320,7 @@ async function run() {
     mount(await detail({ params: [String(p.id), 'records'], query: new URLSearchParams({ filter: p.id }) }));
     const input = () => document.querySelector('.compose--detail textarea');
     const target = () => document.querySelector('.compose-scope .choice-menu__button');
-    equal([...document.querySelectorAll('.detail-tabs button')].map((node) => node.textContent), ['总览', '进展记录', '待办记录']);
+    equal([...document.querySelectorAll('.detail-tabs button')].map((node) => node.textContent), ['总览', '进展', '待办']);
     assert(!button(document, '记进展') && !document.querySelector('.sheet'));
     type(input(), '主线草稿');
     chooseMenuOption(target(), c.id);
