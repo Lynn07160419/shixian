@@ -1,5 +1,5 @@
 /** 待办列表与共用的新增、修改表单。 */
-import { el, glyph, icon, isComposing } from '../dom.js';
+import { autogrow, el, glyph, icon, isComposing } from '../dom.js';
 import { toast, sheet, confirmDialog } from '../ui.js';
 import { dueLabel, dueTone } from '../format.js';
 import * as repo from '../repo.js';
@@ -70,7 +70,7 @@ export function renderTodos(threadId, { editing = false, onChange, agenda } = {}
     ...pending,
     done.length ? el('details', { class: 'work-completed', dataset: { completedThread: String(threadId) } }, [
       el('summary', { text: '已完成' }),
-      ...done.map(todo => row(todo)),
+      ...done.map(todo => row(todo, agenda && { todo, text: todo.title })),
     ]) : null,
   ]);
 }
@@ -130,7 +130,10 @@ export function newTodoDialog(onChange, dueDate = null, { content = '', ownerId 
 }
 
 function todoForm({ title, content, dueDate, ownerId, onSave, onRemove, onChange, savedText = '已保存待办' }) {
-  const text = el('input', { class: 'field', value: content, placeholder: '下一步具体要做什么', 'aria-label': '待办内容' });
+  const text = el('textarea', {
+    class: 'field todo-title-field', value: content, rows: 1, enterKeyHint: 'done',
+    placeholder: '下一步具体要做什么', 'aria-label': '待办内容',
+  });
   const date = el('input', { class: 'field', type: 'date', value: dueDate || '', 'aria-label': '待办日期' });
   const error = el('p', { class: 'form-error', role: 'alert' });
   let saving = false;
@@ -142,6 +145,7 @@ function todoForm({ title, content, dueDate, ownerId, onSave, onRemove, onChange
     footer: ({ close }) => el('div', { class: 'row' }, [el('button', { class: 'btn grow', text: '取消', onClick: close }), save]),
   });
   dialog.body.append(text);
+  requestAnimationFrame(autogrow(text));
   if (ownerId !== undefined) {
     const label = el('span', { text: ownerLabel(ownerId) });
     const choose = el('button', {
@@ -165,7 +169,7 @@ function todoForm({ title, content, dueDate, ownerId, onSave, onRemove, onChange
   async function commit(run, message) {
     if (saving) return;
     saving = true;
-    const controls = dialog.panel.querySelectorAll('button, input');
+    const controls = dialog.panel.querySelectorAll('button, input, textarea');
     controls.forEach(node => { node.disabled = true; });
     try {
       const result = await run();

@@ -1,13 +1,13 @@
 /** 进展时间线：按天分组，倒序。 */
 
-import { el } from '../dom.js';
+import { el, glyph, previewLine } from '../dom.js';
 import { sheet, objectUrl } from '../ui.js';
-import { dayLabel, relative, hm, ymd, fileSize, momentLabel, isBackfilled, truncate } from '../format.js';
+import { dayLabel, hm, ymd, fileSize, momentLabel, isBackfilled, truncate } from '../format.js';
 import { kindOf, downloadName } from '../media.js';
 import * as repo from '../repo.js';
 import { editRecord } from './entry-actions.js';
 
-export function renderTimeline(entries, { editing = false, onChange, currentThreadId = null, empty = true, branchTitles = null, filteredBranchId = null } = {}) {
+export function renderTimeline(entries, { editing = false, onChange, currentThreadId = null, empty = true, branchTitles = null, filteredBranchId = null, expandedEntries = new Set() } = {}) {
   if (!entries.length) {
     if (!empty) return el('div');
     return el('div', { class: 'empty' }, [
@@ -17,40 +17,27 @@ export function renderTimeline(entries, { editing = false, onChange, currentThre
 
   const wrap = el('div', { class: 'timeline' });
   let lastDay = null;
+  const today = ymd();
 
   // 只有一天、而且是今天的记录时，「今天」这个分组标题是多余的（每条自己带时间）
-  const days = new Set(entries.map((e) => dayOf(e.occurred_at)));
-  const showDays = days.size > 1 || !days.has(dayOf(new Date().toISOString()));
+  const showDays = entries.some(entry => ymd(new Date(entry.occurred_at)) !== today);
 
   for (const entry of entries) {
-    const day = dayOf(entry.occurred_at);
+    const day = ymd(new Date(entry.occurred_at));
     if (showDays && day !== lastDay) {
       wrap.appendChild(
-        el('div', { class: 'tl-day' }, [
-          el('span', { class: 'tl-day__label', text: dayLabel(entry.occurred_at) }),
-        ])
+        el('h2', { class: 'tl-day agenda-day__label', text: dayLabel(entry.occurred_at),
+          dataset: { tone: day === today ? 'today' : 'normal' } })
       );
       lastDay = day;
     }
-    wrap.appendChild(renderEntry(entry, { editing, onChange, currentThreadId, branchTitles, filteredBranchId }));
+    wrap.appendChild(renderEntry(entry, { editing, onChange, currentThreadId, branchTitles, filteredBranchId, expandedEntries }));
   }
 
   return wrap;
 }
 
-function dayOf(iso) {
-  const d = new Date(iso);
-  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-}
-
-/** 分组标题已经写了日期，条目里只留时刻；今天的条目给相对时间 */
-function entryTime(iso) {
-  const d = new Date(iso);
-  const isToday = ymd(d) === ymd();
-  return isToday ? relative(iso) : hm(iso);
-}
-
-function renderEntry(entry, { editing, onChange, currentThreadId, branchTitles, filteredBranchId }) {
+function renderEntry(entry, { editing, onChange, currentThreadId, branchTitles, filteredBranchId, expandedEntries }) {
   // 父线的时间线里混着分支记的事，用文字标出所属分支。
   const branchIds = branchTitles
     ? [...new Set(entry.thread_ids)].filter((id) => id !== filteredBranchId && branchTitles.has(id))
@@ -64,6 +51,9 @@ function renderEntry(entry, { editing, onChange, currentThreadId, branchTitles, 
 
   const foot = el('div', { class: 'tl-item__foot' });
 
+  if (isBackfilled(entry)) foot.appendChild(el('span', {
+    class: 'tag tag--backfill', text: '补记', title: `记于 ${momentLabel(entry.created_at)}`,
+  }));
   const sourceLabel = entry.source === 'ocr' ? '图片识字' : entry.source === 'voice' ? '语音' : null;
   if (sourceLabel) foot.appendChild(el('span', { class: 'tag', text: sourceLabel }));
   if (entry.edited) {
@@ -75,45 +65,58 @@ function renderEntry(entry, { editing, onChange, currentThreadId, branchTitles, 
     );
   }
 
-  const node = el('div', { class: 'tl-item', dataset: { entryId: String(entry.id) } }, [
-    el('div', { class: 'tl-item__head' }, [
-      el('span', { class: 'tl-item__time', text: entryTime(entry.occurred_at) }),
-      // 补记：事情发生在过去的某天，但那天之后才记下来。标一下，
-      // 免得日后回看时误以为这条是当时当场记的。
-      isBackfilled(entry)
-        ? el('span', {
-            class: 'tag tag--backfill',
-            text: '补记',
-            title: `记于 ${momentLabel(entry.created_at)}`,
-          })
-        : null,
-      ...branchIds.map((id) => el('span', {
-        class: 'tag tag--branch',
-        text: branchTitles.get(id),
-        title: `这条记在「${branchTitles.get(id)}」那一路`,
-      })),
-      editing ? el('button', {
-        class: 'btn btn--sm record-edit tl-item__edit', text: '编辑记录',
-        'aria-label': `编辑记录：${truncate(repo.entryPreview(entry), 48)}`, 'aria-haspopup': 'dialog',
-        onClick: () => editRecord(entry, {
-          removableFrom: entry.threads.filter((thread) => thread.id === Number(currentThreadId) || branchTitles?.has(thread.id)),
-          onChange,
-        }),
-      }) : null,
-    ]),
-    el('div', { class: 'tl-item__body', text: entry.content || (!entry.attachments.length ? '这条记录的附件已移除' : '') }),
-  ]);
-
-  if (entry.attachments?.length) {
-    node.appendChild(renderAttachments(entry.attachments));
+  const files = entry.attachments || [];
+  const text = entry.content || (files.length ? '' : '这条记录的附件已移除');
+  const preview = previewLine(text || repo.entryPreview(entry));
+  const body = el('div', { class: 'tl-item__body', text });
+  const time = el('time', { class: 'tl-item__time', dateTime: entry.occurred_at, text: hm(entry.occurred_at) });
+  const node = el('article', { class: 'tl-item', dataset: { entryId: String(entry.id) } });
+  const head = el('div', { class: 'tl-item__head' });
+  node.append(head);
+  if (!text && files.length === 1 && !branchIds.length && !foot.firstChild) {
+    head.append(time, renderAttachments(files));
+  } else if (preview !== text || files.length || branchIds.length || foot.firstChild) {
+    const line = el('button', {
+      class: 'tl-summary', type: 'button',
+      onClick: () => {
+        if (expandedEntries.has(entry.id)) expandedEntries.delete(entry.id);
+        else expandedEntries.add(entry.id);
+        draw();
+      },
+    }, [
+      time, el('span', { class: 'tl-summary__text', text: preview }),
+      branchIds.length ? el('span', { class: 'tl-summary__branches' }, branchIds.map(id =>
+        el('span', { class: 'tag tag--branch', text: branchTitles.get(id) }))) : null,
+      files.length > 1 ? el('span', {
+        class: 'tl-summary__files', 'aria-label': `${files.length} 个附件`,
+      }, [glyph('paperclip'), String(files.length)]) : null,
+      el('span', { class: 'tl-summary__close', text: '收起' }),
+    ]);
+    head.append(line);
+    if (text) node.append(body);
+    if (files.length) node.append(renderAttachments(files, { compact: files.length === 1 }));
+    if (foot.firstChild) node.append(foot);
+    function draw() {
+      const open = expandedEntries.has(entry.id);
+      node.dataset.expanded = String(open);
+      line.setAttribute('aria-expanded', String(open));
+    }
+    draw();
+  } else {
+    head.append(time, body);
   }
-
-  // 只有带标签时这一行才需要存在，否则它会白白占掉一条记录的高度
-  if (foot.firstChild) node.appendChild(foot);
+  if (editing) head.append(el('button', {
+    class: 'btn btn--sm record-edit tl-item__edit', text: '编辑记录',
+    'aria-label': `编辑记录：${truncate(repo.entryPreview(entry), 48)}`, 'aria-haspopup': 'dialog',
+    onClick: () => editRecord(entry, {
+      removableFrom: entry.threads.filter((thread) => thread.id === Number(currentThreadId) || branchTitles?.has(thread.id)),
+      onChange,
+    }),
+  }));
   return node;
 }
 
-export function renderAttachments(list) {
+export function renderAttachments(list, { compact = false } = {}) {
   const strip = el('div', { class: 'atts' });
 
   for (const a of list) {
@@ -125,11 +128,13 @@ export function renderAttachments(list) {
       : el('a', {
           class: 'att__file',
           href: url || null,
+          'aria-label': url ? `下载 ${a.file_name}` : `${a.file_name}，缺原文件`,
           'aria-disabled': url ? null : 'true',
           title: url ? a.file_name : '旧备份中没有这个附件文件',
           download: downloadName(a.file_name),
           onClick: (e) => { if (!url) e.preventDefault(); },
         }, [
+          compact && url ? glyph('paperclip') : null,
           el('span', { class: 'att__kind', text: kindOf(a.mime_type) }),
           el('span', { class: 'att__name', text: a.file_name }),
           el('span', { class: 'att__size', text: url ? fileSize(a.size_bytes) : '缺原文件' }),

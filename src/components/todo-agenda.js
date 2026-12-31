@@ -1,5 +1,5 @@
-/** 总览按真实截止日分组。标题里的时间只影响当天的显示顺序。 */
-import { el } from '../dom.js';
+/** 总览和待办按实际截止日分组。标题里的时间只影响当天的显示顺序。 */
+import { el, previewLine } from '../dom.js';
 import { addDays, ymd } from '../format.js';
 import { dayName } from '../planning.js';
 import { timeOfDay, timeRange } from '../schedule-data.js';
@@ -36,17 +36,13 @@ export function agendaDays(open, today = ymd()) {
 
 // 预览只取第一句，完整标题留在原处，展开、编辑和检索都读原文。
 export function agendaText({ todo, start, end, text }, expanded) {
-  let first = text.split(/\n|[。；]\s*(?=\S)/, 1)[0].trim();
-  if ([...first].length > 26) {
-    first = [...first].slice(0, 26).join('').replace(/^(.{7,}?)，.*$/, '$1');
-  }
-  const clipped = first.length < text.length;
-  if (!clipped && !end) return el('span', { class: 'todo__text', text });
+  const preview = previewLine(text);
+  if (preview === text && !end) return el('span', { class: 'todo__text', text });
   const parts = [];
   if (end) parts.push(el('span', { class: 'agenda-time' }, [
     timeOfDay(start), el('span', { class: 'agenda-end', text: '–' + timeOfDay(end) }),
   ]));
-  parts.push(el('span', { class: 'agenda-title', text: clipped ? first + '…' : text }));
+  parts.push(el('span', { class: 'agenda-title', text: preview }));
   const button = el('button', {
     class: 'todo__text agenda-preview', 'aria-label': todo.title,
     onClick: () => {

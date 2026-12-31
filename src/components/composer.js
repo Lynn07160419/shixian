@@ -1,6 +1,6 @@
 /** 首页和事项详情的录入。 */
 
-import { el, glyph, icon, isComposing } from '../dom.js';
+import { autogrow, el, glyph, icon, isComposing } from '../dom.js';
 import { toast, sheet } from '../ui.js';
 import { go, entryPath } from '../router.js';
 import { choiceMenu } from './choice-menu.js';
@@ -12,17 +12,6 @@ import { suggestedDay, dayName } from '../planning.js';
 import { dueLabel, momentLabel, shortDate } from '../format.js';
 import * as repo from '../repo.js';
 import { getDraft, saveDraft, hasDraft, getDraftTarget, saveDraftTarget } from '../drafts.js';
-
-/** 输入框随内容长高 */
-function autogrow(node, max = 200) {
-  const fit = () => {
-    node.style.height = 'auto';
-    const border = node.offsetHeight - node.clientHeight;
-    node.style.height = `${Math.min(node.scrollHeight + border, max)}px`;
-  };
-  node.addEventListener('input', fit);
-  return fit;
-}
 
 /**
  * 附件暂存区：文件先压好放进内存，等这行字提交时一起落库。
@@ -228,11 +217,11 @@ function createComposer({ threadId = null, kind = 'progress', scope = null, onSa
   let saving = false;
   const input = el('textarea', {
     class: 'compose__input', rows: 1, value: draft.content,
-    placeholder: home ? '记下进展或待办…' : todoOnly ? '写下下一步要做什么…' : '写下最新进展…',
+    placeholder: home ? '记下进展或待办…' : todoOnly ? '添加待办…' : '记下进展…',
     'aria-label': home ? '记录内容' : todoOnly ? '新增待办内容' : '这件事的新进展',
   });
   const tray = todoOnly ? null : fileTray({ compact: !home, list: draft.files, onChange: notifyFiles });
-  const when = todoOnly ? null : whenControl({ value: draft.occurredAt, onChange: sync, label: '发生时间' });
+  const when = todoOnly ? null : whenControl({ value: draft.occurredAt, onChange: sync, label: home ? '发生时间' : '补记' });
   const due = home || todoOnly ? dueControl(draft.dueDate, sync) : null;
   const chips = home ? el('div', { class: 'compose__chosen row wrap' }) : null;
   const pickBtn = home ? el('button', { class: 'chip-add compose__pick', type: 'button', text: '归到事项', 'aria-haspopup': 'dialog' }) : null;

@@ -59,6 +59,9 @@ export async function render({ params, query = new URLSearchParams() }) {
   const view = params[1] || 'overview';
   const expanded = new Set();
   const agenda = { expanded: new Set() };
+  const expandedEntries = new Set();
+  const locatedEntry = queryId(query, 'entry');
+  if (locatedEntry) expandedEntries.add(locatedEntry);
   let recordFilter = query.get('filter') || 'all';
   let locatedTodo = queryId(query, 'todo');
   if (locatedTodo) agenda.expanded.add(locatedTodo);
@@ -108,7 +111,8 @@ export async function render({ params, query = new URLSearchParams() }) {
       content.querySelector(selector)?.classList.add('is-located');
     },
   });
-  body.append(head, editor, tabs);
+  const viewBar = el('div', { class: 'detail-views' }, [tabs]);
+  body.append(head, editor, viewBar);
   if (composer) body.appendChild(composer.node);
   body.appendChild(content);
   page.append(bar, body);
@@ -191,6 +195,7 @@ export async function render({ params, query = new URLSearchParams() }) {
     const latestOpen = !!content.querySelector('.latest-context[open]');
     head.replaceChildren(header(t));
     composer?.refresh(t);
+    viewBar.replaceChildren(tabs);
     content.replaceChildren();
     if (view === 'records') content.appendChild(timelineBlock(t));
     else if (view === 'todos') content.appendChild(todoRecords(t));
@@ -333,8 +338,8 @@ export async function render({ params, query = new URLSearchParams() }) {
     return el('section', { class: 'todo-records', 'aria-label': '待办列表' }, owners.length ? owners.map((owner) => el('div', {
       class: 'todo-record-group', dataset: { taskOwner: String(owner.id) },
     }, [
-      children.length ? el('h2', { text: owner.id === t.id ? '主事项' : owner.title }) : null,
-      renderTodos(owner.id, { editing, onChange: paint }),
+      children.length ? el('h2', { class: 'todo-record-owner', text: owner.id === t.id ? '主事项' : owner.title }) : null,
+      renderTodos(owner.id, { editing, onChange: paint, agenda }),
     ])) : [el('p', { class: 'todo-empty', text: '还没有待办。' })]);
   }
 
@@ -347,7 +352,7 @@ export async function render({ params, query = new URLSearchParams() }) {
     if (t.children.length) {
       const filter = choiceMenu({
         label: '筛选进展记录', value: recordFilter,
-        choices: [['all', '全部分支与主线'], [id, '只看主线'], ...t.children.map((kid) => [kid.id, kid.title])],
+        choices: [['all', '全部进展'], [id, '主事项'], ...t.children.map((kid) => [kid.id, kid.title])],
         onSelect: (value) => {
           recordFilter = value;
           replaceRouteQuery({ filter: recordFilter === 'all' ? null : recordFilter, entry: null, attachment: null });
@@ -355,13 +360,13 @@ export async function render({ params, query = new URLSearchParams() }) {
         },
       });
       filter.button.classList.add('record-filter');
-      container.appendChild(el('div', { class: 'history-view__head' }, [filter.node]));
+      viewBar.append(filter.node);
     }
     function draw() {
       const entries = recordFilter === 'all' ? repo.entriesOfThread(id, { includeChildren: true }) : repo.entriesOfThread(Number(recordFilter));
       const collect = nextGeneration();
       slot.replaceChildren(renderTimeline(entries, {
-        editing, onChange: afterRecordChange, currentThreadId: id, branchTitles,
+        editing, onChange: afterRecordChange, currentThreadId: id, branchTitles, expandedEntries,
         filteredBranchId: branchTitles.has(Number(recordFilter)) ? Number(recordFilter) : null,
       }));
       collect();

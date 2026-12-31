@@ -44,6 +44,35 @@ export function frag(children) {
   return append(document.createDocumentFragment(), children);
 }
 
+/** 给时间和操作留出空间，长文在窄屏优先按短句断开。 */
+export function previewLine(text) {
+  const limit = window.innerWidth <= 360 ? 14 : window.innerWidth <= 480 ? 18 : 26;
+  const full = text.trim();
+  let first = full.split(/\n|[。；]\s*(?=\S)/, 1)[0].trim() || full;
+  // 时间、数字和英文占用的空间较窄，避免只挤掉末尾一两个字。
+  let width = 0, end = 0;
+  for (const char of first) {
+    width += /[ -~]/.test(char) ? .6 : 1;
+    if (width > limit) {
+      first = first.slice(0, end).replace(/^(.{6,}?)，.*$/, '$1').trimEnd();
+      break;
+    }
+    end += char.length;
+  }
+  return first.length < full.length ? first + '…' : full;
+}
+
+/** 输入框随内容长高 */
+export function autogrow(node, max = 200) {
+  const fit = () => {
+    node.style.height = 'auto';
+    const border = node.offsetHeight - node.clientHeight;
+    node.style.height = `${Math.min(node.scrollHeight + border, max)}px`;
+  };
+  node.addEventListener('input', fit);
+  return fit;
+}
+
 export function clear(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
   return node;

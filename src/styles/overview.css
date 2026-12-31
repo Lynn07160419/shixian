@@ -114,6 +114,7 @@
 .detail-editor__actions .btn { min-height: 38px; height: auto; padding-inline: 0; }
 .detail-editor__delete { margin-inline-start: auto; }
 .todo-remove { color: var(--danger); }
+.sheet__body textarea.todo-title-field { min-height: 44px; resize: none; }
 .record-edit__field + .record-edit__field { margin-top: 10px; }
 .record-edit__field { display: block; min-width: 0; }
 .record-edit__files li { display: flex; align-items: center; gap: 8px; }
@@ -127,9 +128,13 @@
 .inbox-row__acts .btn { min-height: 38px; padding-inline: 6px; }
 .inbox-row__acts .btn:last-child { padding-inline-end: 0; }
 .thread--inbox .thread__sub { flex-wrap: wrap; }
-.detail-tabs { gap: 26px; margin-top: 15px; }
+.detail-views { display: flex; align-items: center; gap: 16px; margin-top: 15px; }
+.detail-tabs { gap: 26px; flex: none; }
+.detail-views .choice-menu { margin-inline-start: auto; }
+.detail-views .choice-menu__popup { inset-inline: auto 0; }
+.detail-views .record-filter { color: var(--ink-2); }
 .detail-tabs .view-tab { padding-inline: 7px; margin-inline: -7px; }
-.detail-tabs .view-tab, .leaf-overview :is(button, summary) { scroll-margin-block-start: 64px; }
+.detail-tabs .view-tab, .detail-page :is(.todos, .timeline) :is(button, summary, a) { scroll-margin-block-start: 64px; }
 .branch-overview__head { display: flex; align-items: baseline; gap: 8px; padding: 22px 0 4px; }
 .fact__label { margin-inline-end: 6px; color: var(--ink-3); }
 .leaf-overview { margin-top: 22px; }
@@ -137,16 +142,16 @@
 .agenda-day__label { margin-bottom: 4px; color: var(--ink-2); font-weight: 600; }
 .agenda-day__label[data-tone="today"] { color: var(--accent); }
 .agenda-day__label[data-tone="danger"] { color: var(--danger); }
-.leaf-overview .todo {
+:is(.leaf-overview, .todo-records) .todo {
   grid-template-columns: 20px minmax(0, 1fr);
   align-items: start;
   column-gap: 14px;
   border: 0;
   padding-block: 0;
 }
-.leaf-overview .todo__box { margin-top: 12px; border-radius: 50%; }
-.leaf-overview .todo__box::after { inset: -13px; }
-.leaf-overview .todo__text {
+:is(.leaf-overview, .todo-records) .todo__box { margin-top: 12px; border-radius: 50%; }
+:is(.leaf-overview, .todo-records) .todo__box::after { inset: -13px; }
+:is(.leaf-overview, .todo-records) .todo__text {
   padding-block: 9px;
   min-height: 44px;
   font-weight: 400;
@@ -160,9 +165,9 @@
 }
 .agenda-title, .latest-context__preview { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .agenda-preview:hover, .latest-context summary:hover { color: var(--accent); }
-.leaf-overview .work-completed:not(:first-child) { margin-top: 16px; }
-.leaf-overview summary { list-style: none; cursor: pointer; min-height: 44px; }
-.leaf-overview summary::-webkit-details-marker { display: none; }
+:is(.leaf-overview, .todo-records) .work-completed:not(:first-child) { margin-top: 16px; }
+:is(.leaf-overview, .todo-records) summary { list-style: none; cursor: pointer; min-height: 44px; }
+:is(.leaf-overview, .todo-records) summary::-webkit-details-marker { display: none; }
 .latest-context { color: var(--ink-3); }
 aside.latest-context, .latest-context summary {
   display: flex;
@@ -174,19 +179,108 @@ aside.latest-context, .latest-context summary {
 .latest-context__label { flex: none; color: var(--ink-2); font-weight: 600; }
 .latest-context:not([open]) .latest-context__time, .latest-context[open] .latest-context__preview { display: none; }
 .latest-context__text { color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
-.history-view { margin-top: 16px; }
-.history-view__head { display: flex; padding-bottom: 4px; }
-.history-view .timeline { gap: 12px; }
-.history-view .tl-day { margin-top: 16px; }
+.history-view, .todo-records { margin-top: 22px; }
+.history-view .timeline { gap: 0; }
+.history-view .tl-day { margin-top: 24px; }
 .history-view .tl-day:first-child { margin-top: 0; }
-.history-view .tl-day__label { color: var(--ink-2); }
-.compose--detail { margin-top: 18px; }
+.history-view .tl-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 0;
+  align-items: center;
+}
+.history-view .tl-item__head, .tl-summary {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  min-height: 44px;
+  min-width: 0;
+  gap: 14px;
+  margin: 0;
+}
+.tl-item__head .tl-item__body, .tl-summary { flex: 1; min-width: 0; }
+.tl-summary { text-align: left; font-weight: 400; }
+.tl-summary:hover { color: var(--accent); }
+.tl-summary__text, .tl-summary__branches {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tl-summary__text { flex: 1; }
+.tl-summary__branches { max-width: 32%; color: var(--ink-3); }
+.tl-summary__branches .tag--branch {
+  display: inline;
+  padding: 0;
+  color: inherit;
+  font-weight: 400;
+}
+.tl-summary__branches .tag--branch + .tag--branch { margin-left: .6em; }
+.tl-summary__files { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-3); }
+.tl-summary__files .glyph, .tl-item[data-expanded="false"] .att__file .glyph {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+}
+.tl-summary__close { flex: none; margin-inline-start: auto; color: var(--accent); }
+.tl-item[data-expanded="false"] > :is(.tl-item__body, .tl-item__foot, .atts:has(.att + .att)),
+.tl-summary[aria-expanded="false"] .tl-summary__close,
+.tl-summary[aria-expanded="true"] :is(.tl-summary__text, .tl-summary__files) { display: none; }
+.tl-summary[aria-expanded="true"] .tl-summary__branches {
+  white-space: normal;
+  max-width: none;
+  overflow-wrap: anywhere;
+}
+.tl-summary[aria-expanded="true"] .tag--branch { white-space: normal; }
+.tl-item[data-expanded="true"] { padding-bottom: 14px; }
+.tl-item[data-expanded="true"] > :not(.tl-item__head) { grid-column: 1 / -1; }
+.tl-item__head .tl-item__edit { flex: none; padding-inline: 0; min-height: 44px; }
+/* 单个附件在行尾就能打开。展开时显示完整文件信息。 */
+.tl-item[data-expanded="false"] .atts { margin: 0; }
+.tl-item[data-expanded="false"] :is(.att__file, .att__preview) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0;
+}
+.tl-item[data-expanded="false"] .att__img { width: 34px; height: 34px; }
+.tl-item[data-expanded="false"] :is(.att__name, .att__size, .att__file[href] .att__kind),
+.tl-item[data-expanded="true"] .att__file .glyph { display: none; }
+.tl-item__head .atts { min-width: 0; margin: 0; }
+.tl-item__head .att__file { display: flex; min-height: 44px; padding: 0; }
+.tl-item__head :is(.att__size, .att__file[href] .att__kind) { display: none; }
+
+.compose--detail { margin-top: 14px; padding: 0; }
+.compose--detail .compose__input { min-height: 44px; padding-block: 9px; }
+.compose--detail .compose__input:focus { background: var(--surface-2); }
+@media (pointer: fine) {
+  .compose--detail .compose__input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+}
+.compose--detail .when-chip__tag { display: none; }
+.compose--detail .compose__options :is(.when-ico, .glyph) { display: none; }
+.compose--detail .compose__options { gap: 10px; }
+.compose--detail .compose__options .chip-add { min-width: 44px; min-height: 44px; justify-content: center; }
+.compose--detail[data-dirty="false"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 12px;
+  align-items: center;
+}
+.compose--detail[data-dirty="false"] :is(.compose-scope, .compose__file-hint) { grid-column: 1 / -1; }
+.compose--detail[data-dirty="false"] .compose__bar { margin: 0; padding: 0; }
+.compose--detail[data-dirty="false"] .compose__actions { display: none; }
 .compose-scope { display: flex; align-items: center; gap: 8px; margin: -6px 0 2px; padding-bottom: 2px; color: var(--ink-3); }
 .compose-scope .choice-menu__button { min-height: 38px; }
 .compose-scope > span { flex: none; }
 .compose-scope .choice-menu__button { color: var(--accent-ink); }
 .todo-record-group + .todo-record-group { margin-top: 18px; }
-.todo-record-group h2 { padding-top: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
+.todo-record-owner { margin-bottom: 8px; overflow-wrap: anywhere; }
+.detail-page[data-editing="true"] .todo-records button.todo__text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 @media (pointer: fine) and (hover: hover) {
   .app--overview .topbar { height: 50px; }
